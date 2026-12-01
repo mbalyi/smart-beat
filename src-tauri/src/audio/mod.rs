@@ -435,6 +435,14 @@ fn midi_sound(
     }
 }
 
+/// The MIDI lane armed for live playing and the lock-free queue its notes reach the audio
+/// thread through (ADR 0006).
+#[derive(Clone)]
+pub struct ArmedLive {
+    pub lane: Arc<str>,
+    pub queue: lanes::midi::LiveQueue,
+}
+
 pub struct AudioState {
     inner: Mutex<Inner>,
     pub library: Arc<Library>,
@@ -446,6 +454,10 @@ pub struct AudioState {
     pub plugins: plugin::PluginPool,
     /// Live MIDI notes for each MIDI lane, by lane id (ADR 0006).
     live_midi: Mutex<HashMap<String, lanes::midi::LiveQueue>>,
+    /// The armed lane and its live queue, apart from `inner`: the MIDI router reads it for every
+    /// note and must never wait behind a command that holds `inner` (opening the output or an
+    /// input, building the engine).
+    armed: Mutex<Option<ArmedLive>>,
     /// The instrument plugin of each MIDI lane (what it was built from, and its helper).
     instruments: Mutex<HashMap<String, (String, Arc<plugin::PluginWorker>)>>,
 }
@@ -465,6 +477,7 @@ impl AudioState {
             soundfonts: Arc::new(soundfonts::SoundFontLibrary::new(soundfonts_dir)),
             plugins: plugin::PluginPool::default(),
             live_midi: Mutex::new(HashMap::new()),
+            armed: Mutex::new(None),
             instruments: Mutex::new(HashMap::new()),
         }
     }
@@ -474,9 +487,19 @@ impl AudioState {
         self.inner.lock().unwrap().clock.clone()
     }
 
-    /// The lane armed for live MIDI (none: no lane).
-    pub fn live_lane(&self) -> Option<String> {
-        self.inner.lock().unwrap().midi_live.clone()
+    /// The lane armed for live MIDI and its queue (none: no lane). Cheap (two `Arc` clones) and
+    /// never waits for the engine state's lock.
+    pub fn armed_live(&self) -> Option<ArmedLive> {
+        self.armed.lock().unwrap().clone()
+    }
+
+    /// Points live MIDI at `lane` (none: nowhere) at once.
+    fn set_armed(&self, lane: Option<&str>) {
+        let armed = lane.map(|lane| ArmedLive {
+            lane: Arc::from(lane),
+            queue: self.live_queue(lane),
+        });
+        *self.armed.lock().unwrap() = armed;
     }
 
     /// Every MIDI lane stops every note (all sound off on every channel).
@@ -1044,7 +1067,7 @@ fn sync_monitor(state: &AudioState, inner: &mut Inner, rebuild: bool) -> Result<
 /// Opens the output again with a small buffer (or the usual one).
 fn set_low_latency(inner: &mut Inner, low_latency: bool) -> Result<(), CommandError> {
     // A MIDI lane played live keeps the small buffer too.
-    let low_latency = low_latency || inner.midi_live.is_some();
+    let low_latency = output::wants_low_latency(low_latency, inner.midi_live.is_some());
     let (Some(engine), Some(output)) = (&inner.engine, &inner.output) else {
         return Ok(());
     };
@@ -1162,7 +1185,10 @@ pub fn audio_start(
             .monitor
             .as_ref()
             .is_some_and(|m| m.data.params.enabled);
-        let output = Output::open(engine.clone(), monitoring).map_err(audio_error)?;
+        // A lane armed before the engine started gets the small buffer from the first open
+        // (not a second open in `sync_monitor`, which an error in `configure_running` skips).
+        let low_latency = output::wants_low_latency(monitoring, inner.midi_live.is_some());
+        let output = Output::open(engine.clone(), low_latency).map_err(audio_error)?;
         inner.engine = Some(engine);
         inner.output = Some(output);
         inner.sound_font_id = Some(sound_font);
@@ -1780,6 +1806,10 @@ pub fn audio_midi_arm(
         return Err(audio_error("Invalid lane"));
     }
     let mut inner = state.inner.lock().unwrap();
+    // Set under `inner` so two arm calls cannot leave it and `midi_live` apart; the MIDI router
+    // reads it without `inner` and plays on the new lane at once, even while the output
+    // reopens below.
+    state.set_armed(lane.as_deref());
     inner.midi_live = lane.clone();
     if let Some(engine) = inner.engine.clone() {
         engine.lock().unwrap().set_live_midi(lane);

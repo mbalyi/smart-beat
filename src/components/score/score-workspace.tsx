@@ -2610,7 +2610,9 @@ export function ScoreWorkspace({
   const laneRecord = useLaneRecord({
     lanes: lanes.audio.lanes,
     recording: recordAudio.phase.kind === "recording" || midiRecord.recording !== null,
-    recordingLaneId: recordAudio.laneId ?? midiRecord.recording,
+    // A MIDI take quiets its lane's own notes only when it stands in for them (New take or
+    // Replace on the lane); what is played live is always heard.
+    recordingLaneId: recordAudio.laneId ?? midiRecord.quietLane,
     start: (setup) =>
       void (isMidiLaneId(setup.laneId)
         ? midiRecord.start(setup.laneId!)
@@ -4152,6 +4154,7 @@ export function ScoreWorkspace({
           <MidiArmedBar
             laneName={armedMidiLane.name}
             recording={midiRecord.recording !== null}
+            hits={midiRecord.hits}
             onRecord={laneRecord.record}
             onStop={() => void midiRecord.stop()}
             onCancel={() => void midiRecord.discard()}
@@ -4168,11 +4171,14 @@ export function ScoreWorkspace({
             const id = padBoardLaneId;
             if (!id) return;
             lanes.apply((a) =>
-              updateLane(
-                sources.reduce((next, source) => addSource(next, source), a),
-                id,
-                { instrument: { type: "pads", pads } },
-              ),
+              // Only a pad bank's pads change: a drum, kit or SoundFont lane keeps its sound.
+              a.lanes.find((l) => l.id === id)?.instrument?.type === "pads"
+                ? updateLane(
+                    sources.reduce((next, source) => addSource(next, source), a),
+                    id,
+                    { instrument: { type: "pads", pads } },
+                  )
+                : a,
             );
           }}
         />

@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import { activeMidiTake } from "@/lib/audio-lanes/midi";
 import { EMPTY_AUDIO, newMidiClip, newMidiLane } from "@/lib/audio-lanes/model";
-import { applyRecording, eventsToPasses, punch, type RecordedEvent } from "@/lib/midi/record";
+import {
+  applyRecording,
+  eventsToPasses,
+  punch,
+  quietsLaneDuringTake,
+  type RecordedEvent,
+} from "@/lib/midi/record";
 import type { AudioLanesSettings, MidiNote } from "@/lib/tauri";
 
 const on = (ms: number, key: number, vel = 100, chan = 9): RecordedEvent => ({
@@ -138,5 +144,19 @@ describe("applyRecording", () => {
     const clips = audio.lanes[0]!.clips;
     expect(clips).toHaveLength(2);
     expect(applyRecording(lane(), "lane", [], "overdub").clipId).toBeNull();
+  });
+});
+
+describe("quietsLaneDuringTake", () => {
+  it("quiets the lane only for a new take or Replace on the lane itself", () => {
+    expect(quietsLaneDuringTake("take", "lane")).toBe(true);
+    expect(quietsLaneDuringTake("replace", "lane")).toBe(true);
+    // The old part is played along with.
+    expect(quietsLaneDuringTake("overdub", "lane")).toBe(false);
+    expect(quietsLaneDuringTake("touch", "lane")).toBe(false);
+    expect(quietsLaneDuringTake("latch", "lane")).toBe(false);
+    // The lane itself is not changed.
+    expect(quietsLaneDuringTake("take", "newLane")).toBe(false);
+    expect(quietsLaneDuringTake("replace", "tab")).toBe(false);
   });
 });

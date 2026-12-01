@@ -6,6 +6,7 @@
 import { addClip, addMidiTake, findClip, setMidiTake } from "@/lib/audio-lanes/edits";
 import { activeMidiTake, mergeTakes, noteEnd, sortCc, sortNotes } from "@/lib/audio-lanes/midi";
 import { newId, newMidiClip } from "@/lib/audio-lanes/model";
+import type { MidiDestination } from "@/lib/midi/prefs";
 import type { AudioClip, AudioLanesSettings, MidiCc, MidiNote, MidiTake } from "@/lib/tauri";
 
 /** A message as the recorder hands it over (`midi_record_stop`). */
@@ -26,6 +27,16 @@ export const RECORD_MODES: readonly { value: MidiRecordMode; label: string; hint
   { value: "touch", label: "Touch replace", hint: "Replaces only the notes you play over" },
   { value: "latch", label: "Latch replace", hint: "Replaces from your first note to the stop" },
 ];
+
+/**
+ * Whether the lane's own notes go quiet while a take is recorded onto it: only when the take
+ * stands in for what is there (a new take or Replace on the lane itself). Overdub, touch and
+ * latch replace keep the old part heard to play along with, and a take that goes to a new lane
+ * or into the tab leaves the lane as it is. What is played live is always heard.
+ */
+export function quietsLaneDuringTake(mode: MidiRecordMode, destination: MidiDestination): boolean {
+  return destination === "lane" && (mode === "take" || mode === "replace");
+}
 
 /** One pass of a recording: notes and controllers in timeline ms. */
 export interface Pass {

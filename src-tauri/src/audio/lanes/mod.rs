@@ -431,11 +431,13 @@ impl LaneMixer {
         let bypass_blocks = ((BYPASS_AFTER_S * self.output_rate) as usize / n).max(1);
         for lane in &mut self.lanes {
             let live = self.live.as_deref() == Some(lane.id.as_str());
+            // The lane played live is heard alongside whatever is soloed (like an armed audio
+            // lane's input): the player must hear what they play and record.
             let heard = (playing || live)
                 && audible
                 && lane.params.enabled
                 && !lane.params.mute
-                && (!any_solo || lane.params.solo);
+                && (live || !any_solo || lane.params.solo);
             lane.render(
                 &self.times[..n],
                 song_pos,
