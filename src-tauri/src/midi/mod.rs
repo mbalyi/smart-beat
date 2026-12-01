@@ -8,13 +8,15 @@
 //!   controls), plays the note on the armed lane through the engine's lock-free queue, stamps
 //!   it with the timeline position the player heard for the recorder, and reports activity,
 //!   learned controls and control actions to the app.
+//! - While a take is recorded, the router also sends what was recorded so far to the app
+//!   (`midi://recorded`, at most every [`RECORDED_EVERY`]) so the lane can draw it live.
 
 pub mod mapping;
 pub mod message;
 
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -38,6 +40,12 @@ const MAX_INJECT: usize = 256;
 const MAX_BATCH: usize = 64;
 /// How often a knob, bend or pressure stream is shown to the app at most.
 const ACTIVITY_EVERY: Duration = Duration::from_millis(30);
+/// How often the notes recorded so far are sent to the app at most.
+const RECORDED_EVERY: Duration = Duration::from_millis(30);
+/// The event that carries the notes recorded so far.
+const RECORDED_EVENT: &str = "midi://recorded";
+/// How soon the router looks at the stream again when a take was starting or stopping.
+const STREAM_RETRY: Duration = Duration::from_millis(2);
 
 /// A message from a device, with when it arrived.
 struct Incoming {
@@ -61,6 +69,73 @@ pub struct RecordedEvent {
 struct Recording {
     latency_ms: f64,
     events: Vec<RecordedEvent>,
+    /// How many of `events` were handed to the stream to the app.
+    streamed: usize,
+}
+
+impl Recording {
+    fn new(latency_ms: f64) -> Self {
+        Self {
+            latency_ms,
+            events: Vec::new(),
+            streamed: 0,
+        }
+    }
+}
+
+/// What the app hears while a take is recorded: the notes recorded since the last batch.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordedBatch {
+    pub events: Vec<RecordedEvent>,
+}
+
+/// Batches the recorded notes for the app: each one is sent once, in order, at most every
+/// [`RECORDED_EVERY`] (the first one after a pause at once), and the rest when the take stops.
+#[derive(Debug, Default)]
+struct RecordStream {
+    pending: Vec<RecordedEvent>,
+    last_emit: Option<Instant>,
+}
+
+impl RecordStream {
+    fn push(&mut self, events: &[RecordedEvent]) {
+        self.pending.extend_from_slice(events);
+    }
+
+    /// How long until the waiting notes are due (none: nothing waits).
+    fn wait(&self, now: Instant) -> Option<Duration> {
+        if self.pending.is_empty() {
+            return None;
+        }
+        let since = self
+            .last_emit
+            .map_or(RECORDED_EVERY, |last| now.duration_since(last));
+        Some(RECORDED_EVERY.saturating_sub(since))
+    }
+
+    /// The waiting notes, once their time is up.
+    fn take_due(&mut self, now: Instant) -> Option<RecordedBatch> {
+        if !self.wait(now)?.is_zero() {
+            return None;
+        }
+        self.flush(now)
+    }
+
+    /// Every waiting note, due or not (the take stopped).
+    fn flush(&mut self, now: Instant) -> Option<RecordedBatch> {
+        if self.pending.is_empty() {
+            return None;
+        }
+        self.last_emit = Some(now);
+        Some(RecordedBatch {
+            events: std::mem::take(&mut self.pending),
+        })
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
 }
 
 /// What the app shows about a device.
@@ -112,6 +187,9 @@ struct Inner {
 /// MIDI input, managed by Tauri.
 pub struct MidiState {
     inner: Arc<Mutex<Inner>>,
+    /// Locked across taking a batch and sending it (never by the note path), so batches reach
+    /// the app in order. Lock order: `stream`, then `inner`.
+    stream: Arc<Mutex<RecordStream>>,
     tx: Sender<Incoming>,
     rx: Mutex<Option<Receiver<Incoming>>>,
     store: DeviceStore,
@@ -126,6 +204,7 @@ impl MidiState {
                 settings: store.load(),
                 ..Default::default()
             })),
+            stream: Arc::default(),
             tx,
             rx: Mutex::new(Some(rx)),
             store,
@@ -138,10 +217,11 @@ impl MidiState {
             return;
         };
         let inner = self.inner.clone();
+        let stream = self.stream.clone();
         let router_app = app.clone();
         std::thread::Builder::new()
             .name("midi-router".into())
-            .spawn(move || route_loop(router_app, inner, rx))
+            .spawn(move || route_loop(router_app, inner, stream, rx))
             .ok();
         let scan_app = app.clone();
         std::thread::Builder::new()
@@ -284,14 +364,32 @@ fn connect(name: &str, tx: Sender<Incoming>) -> Result<midir::MidiInputConnectio
 
 /// Plays, records and reports what the devices send. Every message waiting is played first
 /// (a chord's notes reach the engine together); the app hears about them afterwards, and
-/// continuous controls at most every [`ACTIVITY_EVERY`].
-fn route_loop<R: Runtime>(app: AppHandle<R>, inner: Arc<Mutex<Inner>>, rx: Receiver<Incoming>) {
+/// continuous controls and the notes recorded so far at most every [`ACTIVITY_EVERY`] and
+/// [`RECORDED_EVERY`].
+fn route_loop<R: Runtime>(
+    app: AppHandle<R>,
+    inner: Arc<Mutex<Inner>>,
+    stream: Arc<Mutex<RecordStream>>,
+    rx: Receiver<Incoming>,
+) {
     let audio = app.state::<AudioState>();
     let clock = audio.timeline_clock();
     let mut gate = ActivityGate::default();
     let mut routed: Vec<Routing> = Vec::with_capacity(MAX_BATCH);
+    // The stream was busy (a take starting or stopping): look again shortly.
+    let mut missed = false;
     loop {
-        let first = match gate.wait(Instant::now()) {
+        let now = Instant::now();
+        let stream_wait = if missed {
+            Some(STREAM_RETRY)
+        } else {
+            try_stream(&stream).map_or(Some(STREAM_RETRY), |s| s.wait(now))
+        };
+        let wait = match (gate.wait(now), stream_wait) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        let first = match wait {
             Some(wait) => match rx.recv_timeout(wait) {
                 Ok(incoming) => Some(incoming),
                 Err(RecvTimeoutError::Timeout) => None,
@@ -322,7 +420,62 @@ fn route_loop<R: Runtime>(app: AppHandle<R>, inner: Arc<Mutex<Inner>>, rx: Recei
         if let Some(activity) = gate.due(now) {
             let _ = app.emit("midi://activity", activity);
         }
+        // The stream lock is held while sending so a batch from `midi_record_stop` cannot
+        // overtake this one. The router never waits for it: notes come first.
+        missed = match try_stream(&stream) {
+            Some(mut stream) => {
+                if let Some(batch) = stream_recorded(&inner, &mut stream, now) {
+                    let _ = app.emit(RECORDED_EVENT, batch);
+                }
+                false
+            }
+            None => true,
+        };
     }
+}
+
+/// The stream, unless a take is starting or stopping right now.
+fn try_stream(stream: &Mutex<RecordStream>) -> Option<MutexGuard<'_, RecordStream>> {
+    match stream.try_lock() {
+        Ok(guard) => Some(guard),
+        Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+    }
+}
+
+/// Hands the notes recorded since the last call to the stream and returns the batch that is
+/// due (none: not recording, nothing new, or sent less than [`RECORDED_EVERY`] ago).
+fn stream_recorded(
+    inner: &Mutex<Inner>,
+    stream: &mut RecordStream,
+    now: Instant,
+) -> Option<RecordedBatch> {
+    {
+        let mut inner = inner.lock().unwrap();
+        if let Some(rec) = &mut inner.recording {
+            stream.push(&rec.events[rec.streamed..]);
+            rec.streamed = rec.events.len();
+        }
+    }
+    stream.take_due(now)
+}
+
+/// Ends the take: every recorded note, and the last batch for the app (what the stream had
+/// not sent yet), so the stream and the result hold the same notes.
+fn finish_recording(
+    inner: &Mutex<Inner>,
+    stream: &mut RecordStream,
+    now: Instant,
+) -> (Vec<RecordedEvent>, Option<RecordedBatch>) {
+    let recording = inner.lock().unwrap().recording.take();
+    let Some(rec) = recording else {
+        stream.reset();
+        return (Vec::new(), None);
+    };
+    stream.push(&rec.events[rec.streamed..]);
+    let last = stream.flush(now);
+    stream.reset();
+    (rec.events, last)
 }
 
 /// What the app hears about one message (sent after the note is on its way to the engine).
@@ -548,24 +701,26 @@ pub fn midi_record_start(latency_ms: f64, state: State<'_, MidiState>) -> Result
     if !latency_ms.is_finite() || !(0.0..=1_000.0).contains(&latency_ms) {
         return Err(midi_error("Invalid output latency"));
     }
-    state.inner.lock().unwrap().recording = Some(Recording {
-        latency_ms,
-        events: Vec::new(),
-    });
+    // A take started over drops what the stream still held of the one before.
+    let mut stream = state.stream.lock().unwrap();
+    stream.reset();
+    state.inner.lock().unwrap().recording = Some(Recording::new(latency_ms));
     Ok(())
 }
 
-/// Stops recording and hands over what was played, in timeline ms.
+/// Stops recording and hands over what was played, in timeline ms. The notes the app was not
+/// sent yet go out first as the last `midi://recorded` batch.
 #[tauri::command]
-pub fn midi_record_stop(state: State<'_, MidiState>) -> Vec<RecordedEvent> {
-    state
-        .inner
-        .lock()
-        .unwrap()
-        .recording
-        .take()
-        .map(|r| r.events)
-        .unwrap_or_default()
+pub fn midi_record_stop<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, MidiState>,
+) -> Vec<RecordedEvent> {
+    let mut stream = state.stream.lock().unwrap();
+    let (events, last) = finish_recording(&state.inner, &mut stream, Instant::now());
+    if let Some(batch) = last {
+        let _ = app.emit(RECORDED_EVENT, batch);
+    }
+    events
 }
 
 /// Plays the app's own pads or computer keyboard like a device (heard and recorded).
@@ -666,10 +821,7 @@ mod tests {
         settings.offset_ms = -5.0;
         let inner = Mutex::new(Inner {
             settings: vec![settings],
-            recording: Some(Recording {
-                latency_ms: 0.0,
-                events: Vec::new(),
-            }),
+            recording: Some(Recording::new(0.0)),
             ..Default::default()
         });
         let clock = TimelineClock::default();
@@ -736,6 +888,130 @@ mod tests {
         let each = started.elapsed() / runs;
         // Typically about a microsecond (debug build); a millisecond would be audible.
         assert!(each < Duration::from_millis(1), "{each:?} per note");
+    }
+
+    fn recorded(ms: f64, d1: u8) -> RecordedEvent {
+        RecordedEvent {
+            ms,
+            status: 0x99,
+            d1,
+            d2: 100,
+        }
+    }
+
+    fn recording_inner() -> Mutex<Inner> {
+        Mutex::new(Inner {
+            recording: Some(Recording::new(0.0)),
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn recorded_notes_are_sent_at_most_every_30_ms() {
+        let mut stream = RecordStream::default();
+        let t0 = Instant::now();
+        assert_eq!(stream.wait(t0), None);
+        assert_eq!(stream.take_due(t0), None);
+        // The first note after a pause goes out at once.
+        stream.push(&[recorded(0.0, 36)]);
+        assert_eq!(stream.wait(t0), Some(Duration::ZERO));
+        assert_eq!(
+            stream.take_due(t0).map(|b| b.events),
+            Some(vec![recorded(0.0, 36)])
+        );
+        // The next ones wait until 30 ms have passed, then go out together, in order.
+        stream.push(&[recorded(5.0, 38)]);
+        stream.push(&[recorded(9.0, 42), recorded(12.0, 36)]);
+        let five = t0 + Duration::from_millis(5);
+        assert_eq!(
+            stream.wait(five),
+            Some(RECORDED_EVERY - Duration::from_millis(5))
+        );
+        assert_eq!(stream.take_due(five), None);
+        assert_eq!(
+            stream.take_due(t0 + RECORDED_EVERY).map(|b| b.events),
+            Some(vec![
+                recorded(5.0, 38),
+                recorded(9.0, 42),
+                recorded(12.0, 36)
+            ])
+        );
+        assert_eq!(stream.wait(t0 + RECORDED_EVERY), None);
+        // Stopping sends what waits even when it is not due yet.
+        stream.push(&[recorded(20.0, 38)]);
+        assert_eq!(stream.take_due(t0 + RECORDED_EVERY), None);
+        assert_eq!(
+            stream.flush(t0 + RECORDED_EVERY).map(|b| b.events),
+            Some(vec![recorded(20.0, 38)])
+        );
+        assert_eq!(stream.flush(t0 + RECORDED_EVERY), None);
+    }
+
+    #[test]
+    fn a_recorded_note_is_on_the_lane_queue_before_it_is_streamed() {
+        let inner = recording_inner();
+        let armed = armed();
+        let clock = TimelineClock::default();
+        clock.mark(Some((1.0, 1.0)));
+        route_message(
+            &incoming("Pads", &[0x99, 36, 100]),
+            &inner,
+            Some(&armed),
+            &clock,
+        );
+        // Routing only queues and records the note; nothing is handed to the stream yet.
+        assert_eq!(armed.queue.pop(), Some([0x99, 36, 100]));
+        let recorded_so_far = {
+            let inner = inner.lock().unwrap();
+            let rec = inner.recording.as_ref().unwrap();
+            assert_eq!(rec.streamed, 0);
+            rec.events.clone()
+        };
+        assert_eq!(recorded_so_far.len(), 1);
+        let mut stream = RecordStream::default();
+        let batch = stream_recorded(&inner, &mut stream, Instant::now()).expect("due at once");
+        // The batch carries the very event the stop returns (same ms, device offset applied).
+        assert_eq!(batch.events, recorded_so_far);
+        let (events, last) = finish_recording(&inner, &mut stream, Instant::now());
+        assert_eq!(events, recorded_so_far);
+        assert_eq!(last, None);
+    }
+
+    #[test]
+    fn every_recorded_note_is_streamed_once_and_the_rest_when_the_take_stops() {
+        let inner = recording_inner();
+        let armed = armed();
+        let clock = TimelineClock::default();
+        clock.mark(Some((0.0, 1.0)));
+        let mut stream = RecordStream::default();
+        let mut sent: Vec<RecordedEvent> = Vec::new();
+        let t0 = Instant::now();
+        for (i, at_ms) in [0u64, 1, 2, 10, 31, 32, 33, 70, 71].into_iter().enumerate() {
+            let key = 36 + i as u8;
+            route_message(
+                &incoming("Pads", &[0x99, key, 100]),
+                &inner,
+                Some(&armed),
+                &clock,
+            );
+            let now = t0 + Duration::from_millis(at_ms);
+            if let Some(batch) = stream_recorded(&inner, &mut stream, now) {
+                sent.extend(batch.events);
+            }
+        }
+        // Some notes were still waiting for their 30 ms when the take stopped.
+        assert!(sent.len() < 9, "{} sent before the stop", sent.len());
+        let (events, last) = finish_recording(&inner, &mut stream, t0 + Duration::from_millis(72));
+        sent.extend(last.expect("the rest goes out on stop").events);
+        assert_eq!(events.len(), 9);
+        assert_eq!(sent, events, "each note once, in order");
+        // Nothing is left over for the next take.
+        assert!(inner.lock().unwrap().recording.is_none());
+        assert_eq!(stream.wait(t0), None);
+        assert_eq!(
+            finish_recording(&inner, &mut stream, t0),
+            (Vec::new(), None)
+        );
     }
 
     fn knob(value: i32) -> Activity {

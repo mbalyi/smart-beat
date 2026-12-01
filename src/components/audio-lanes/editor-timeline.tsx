@@ -7,6 +7,7 @@ import { handleClipKey } from "@/components/audio-lanes/clip-keys";
 import { LaneContextMenu } from "@/components/audio-lanes/lane-context-menu";
 import { MarkerRuler } from "@/components/audio-lanes/marker-ruler";
 import { MarqueeBox, SelectionStatus } from "@/components/audio-lanes/selection-overlay";
+import { LiveTakeOverlay } from "@/components/midi/live-take-overlay";
 import type { MarkerControls } from "@/components/audio-lanes/use-markers";
 import type { AudioLanesController } from "@/components/audio-lanes/use-audio-lanes";
 import { useMarquee } from "@/components/audio-lanes/use-marquee";
@@ -370,6 +371,9 @@ export function EditorTimeline({
               edits={lanes}
             />
           ))}
+          {lane.kind === "midi" && (
+            <LiveTakeOverlay laneId={lane.id} color={color} toX={toX} drums={isDrumLane(lane)} />
+          )}
           <span
             aria-hidden="true"
             className="pointer-events-none absolute inset-y-0 z-10 border-l border-dashed border-primary"

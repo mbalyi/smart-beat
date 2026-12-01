@@ -133,6 +133,53 @@ test.describe("MIDI lanes", () => {
     await expect.poll(() => app.evaluate(() => window.__midiPanics ?? 0)).toBeGreaterThan(0);
   });
 
+  test("the take being recorded shows under the tabs as it is played, then the clip takes its place", async ({
+    app,
+  }) => {
+    await openWithEngine(app);
+    await addMidiLane(app);
+    const played = [
+      { ms: 1000, status: 0x99, d1: 36, d2: 110 },
+      { ms: 1100, status: 0x89, d1: 36, d2: 0 },
+      { ms: 1500, status: 0x99, d1: 38, d2: 90 },
+      { ms: 1600, status: 0x89, d1: 38, d2: 0 },
+    ];
+    await app.evaluate((events) => {
+      localStorage.setItem(
+        "smart-beat:midi-record",
+        JSON.stringify({ mode: "take", span: "playhead", countIn: false, preRollBars: 0 }),
+      );
+      window.__midiRecorded = events;
+    }, played);
+    await app.getByRole("button", { name: "Show MIDI lane MIDI 1 under the tabs" }).click();
+    const band = app.getByTestId("score-lanes-band");
+    await expect(band).toBeVisible();
+    // The lane's header is in the track list and under the tabs now: either arms it.
+    await app.getByRole("button", { name: "Record on the lane MIDI 1" }).first().click();
+    const bar = app.getByRole("region", { name: "Armed MIDI lane" });
+    await bar.getByRole("button", { name: "Record" }).click();
+    await expect(bar).toContainText("Recording on MIDI 1");
+
+    // The recorder streams what is played while the take runs: it is drawn before Stop.
+    await app.evaluate((events) => {
+      window.__emitTauriEvent("midi://recorded", { events: events.slice(0, 2) });
+    }, played);
+    const live = band.getByTestId("midi-live-take");
+    await expect(live).toHaveAttribute("data-notes", "1");
+    await app.evaluate((events) => {
+      window.__emitTauriEvent("midi://recorded", { events: events.slice(2) });
+    }, played);
+    await expect(live).toHaveAttribute("data-notes", "2");
+    await expect(live.getByTestId("midi-live-notes").locator("rect")).toHaveCount(2);
+    // The open MIDI editor shows the notes faint in its grid too.
+    await expect(app.getByTestId("midi-live-editor-notes").locator("span")).toHaveCount(2);
+
+    await bar.getByRole("button", { name: "Stop" }).click();
+    await expect(band.getByTestId("midi-live-take")).toHaveCount(0);
+    await expect(app.getByTestId("midi-live-editor-notes")).toHaveCount(0);
+    await expect(band.getByTestId("midi-clip-preview").locator("rect")).toHaveCount(2);
+  });
+
   for (const colorScheme of ["light", "dark"] as const) {
     test(`the MIDI editor, the quantize dialog and the pad board pass axe in ${colorScheme} mode`, async ({
       app,
@@ -170,8 +217,43 @@ test.describe("MIDI lanes", () => {
         board.getByRole("button", { name: /^Pad 2 / }).getByTestId("midi-activity-light"),
       ).toBeVisible();
       await expectNoA11yViolations(app, { popup: "[role='dialog']" });
+      // A change is live at once; closing then asks before it is thrown away.
+      await board.getByRole("combobox", { name: "Drum pad 2 plays" }).selectOption("38");
+      await app.keyboard.press("Escape");
+      const ask = app.getByRole("alertdialog", { name: "Discard your pad changes?" });
+      await expect(ask).toBeVisible();
+      await expectNoA11yViolations(app, { popup: "[role='alertdialog']" });
     });
   }
+
+  test("the pad board plays a change at once and puts it back when it is discarded", async ({
+    app,
+  }) => {
+    await openWithEngine(app);
+    await addMidiLane(app);
+    await app.getByRole("button", { name: "Record on the lane MIDI 1" }).click();
+    await app
+      .getByRole("region", { name: "Armed MIDI lane" })
+      .getByRole("button", { name: "Pad board" })
+      .click();
+    const board = app.getByRole("dialog", { name: "Pad board" });
+    await board.getByRole("button", { name: /^Pad 1 / }).click();
+    await board.getByRole("combobox", { name: "Drum pad 1 plays" }).selectOption("38");
+    const routes = () => app.evaluate(() => window.__midiDevices?.[0]?.settings.pads);
+    // Before Save: the device is written, so the next hit of pad 1 already plays the snare.
+    await expect.poll(routes).toEqual([{ from: 36, to: 38 }]);
+    // The footer's Close (the corner X is the other "Close").
+    const close = board.getByRole("button", { name: "Close", exact: true }).first();
+    await close.click();
+    const ask = app.getByRole("alertdialog", { name: "Discard your pad changes?" });
+    await ask.getByRole("button", { name: "Keep editing" }).click();
+    await expect(ask).toBeHidden();
+    await expect(board.getByRole("button", { name: /^Pad 1 / })).toContainText("Snare (hit)");
+    await close.click();
+    await ask.getByRole("button", { name: "Discard changes" }).click();
+    await expect(board).toBeHidden();
+    await expect.poll(routes).toEqual([]);
+  });
 
   test("the pad board learns a pad and saves the pad map with the device", async ({ app }) => {
     await openWithEngine(app);

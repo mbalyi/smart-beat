@@ -8,7 +8,9 @@ import type { RecordTransport } from "@/components/audio-lanes/use-record-audio"
 import { MidiArmedBar } from "@/components/midi/midi-armed-bar";
 import { MidiSettings } from "@/components/midi/midi-settings";
 import { PadBoardDialog } from "@/components/midi/pad-board-dialog";
+import { usePadBoardLane } from "@/components/midi/use-pad-board-lane";
 import { useMidiRecord } from "@/components/midi/use-midi-record";
+import { updateLane } from "@/lib/audio-lanes/edits";
 import { activeMidiTake } from "@/lib/audio-lanes/midi";
 import { EMPTY_AUDIO, newMidiLane } from "@/lib/audio-lanes/model";
 import type { SongGrid } from "@/lib/audio-lanes/sync";
@@ -79,9 +81,15 @@ describe("PadBoardDialog", () => {
   it("lights the pad that is hit, learns which note a pad sends and gives it a drum", async () => {
     const updates = recordUpdates();
     const lane = newMidiLane("Pads", { type: "pads", pads: [] }, "lane");
-    const onSave = vi.fn();
+    const onPadsChange = vi.fn();
     const { user } = renderWithProviders(
-      <PadBoardDialog open onOpenChange={() => {}} lane={lane} onSave={onSave} />,
+      <PadBoardDialog
+        open
+        onOpenChange={() => {}}
+        lane={lane}
+        onPadsChange={onPadsChange}
+        onDiscardPads={() => {}}
+      />,
     );
     const grid = await screen.findByRole("group", { name: "Pads" });
     expect(within(grid).getAllByRole("button")).toHaveLength(16);
@@ -99,19 +107,29 @@ describe("PadBoardDialog", () => {
     await user.selectOptions(screen.getByRole("combobox", { name: "Or a drum of the kit" }), "38");
     expect(pad(2)).toHaveAccessibleName(/Snare \(hit\)/);
     await expectNoA11yViolations(screen.getByRole("dialog"));
+    // A pad bank's slot is keyed by the note the pad sends; it goes on the lane at once.
+    expect(onPadsChange).toHaveBeenLastCalledWith(
+      [expect.objectContaining({ key: 48, drum: 38 })],
+      [],
+    );
     await user.click(screen.getByRole("button", { name: "Save" }));
-    // A pad bank's slot is keyed by the note the pad sends, and the device keeps no remap for it.
-    expect(onSave).toHaveBeenCalledWith([expect.objectContaining({ key: 48, drum: 38 })], []);
-    await waitFor(() => expect(updates).toHaveLength(1));
-    expect(updates[0]).toMatchObject({ padNotes: [255, 48], pads: [] });
+    // The device keeps no remap for it.
+    await waitFor(() => expect(updates.length).toBeGreaterThan(0));
+    expect(updates.at(-1)).toMatchObject({ padNotes: [255, 48], pads: [] });
   });
 
   it("never changes a drum kit lane's instrument on Save", async () => {
     const updates = recordUpdates();
     const lane = newMidiLane("Drums", { type: "drums" }, "lane");
-    const onSave = vi.fn();
+    const onPadsChange = vi.fn();
     const { user } = renderWithProviders(
-      <PadBoardDialog open onOpenChange={() => {}} lane={lane} onSave={onSave} />,
+      <PadBoardDialog
+        open
+        onOpenChange={() => {}}
+        lane={lane}
+        onPadsChange={onPadsChange}
+        onDiscardPads={() => {}}
+      />,
     );
     await screen.findByRole("option", { name: "Pad Controller" });
     expect(pad(2)).toHaveAccessibleName(/Snare \(side stick\)/);
@@ -119,16 +137,22 @@ describe("PadBoardDialog", () => {
     expect(pad(2)).toHaveAccessibleName(/Snare \(hit\)/);
     expect(pad(3)).toHaveAccessibleName(/Hi-Hat \(closed\)/);
     await user.click(screen.getByRole("button", { name: "Save" }));
-    expect(onSave).not.toHaveBeenCalled();
-    await waitFor(() => expect(updates).toHaveLength(1));
-    expect(updates[0]!.pads).toContainEqual({ from: 37, to: 38 });
+    expect(onPadsChange).not.toHaveBeenCalled();
+    await waitFor(() => expect(updates.length).toBeGreaterThan(0));
+    expect(updates.at(-1)!.pads).toContainEqual({ from: 37, to: 38 });
   });
 
   it("lays out a drum lane's pads and a pad bank's pads with the presets", async () => {
     recordUpdates();
     const drums = newMidiLane("Drums", { type: "drums" }, "lane");
     const { user, unmount } = renderWithProviders(
-      <PadBoardDialog open onOpenChange={() => {}} lane={drums} onSave={() => {}} />,
+      <PadBoardDialog
+        open
+        onOpenChange={() => {}}
+        lane={drums}
+        onPadsChange={() => {}}
+        onDiscardPads={() => {}}
+      />,
     );
     await screen.findByRole("option", { name: "Pad Controller" });
     await user.click(screen.getByRole("button", { name: "Drum kit layout" }));
@@ -143,7 +167,13 @@ describe("PadBoardDialog", () => {
 
     const bank = newMidiLane("Pads", { type: "pads", pads: [] }, "lane");
     renderWithProviders(
-      <PadBoardDialog open onOpenChange={() => {}} lane={bank} onSave={() => {}} />,
+      <PadBoardDialog
+        open
+        onOpenChange={() => {}}
+        lane={bank}
+        onPadsChange={() => {}}
+        onDiscardPads={() => {}}
+      />,
     );
     await screen.findByRole("option", { name: "Pad Controller" });
     expect(pad(1)).toHaveAccessibleName(/Empty/);
@@ -155,7 +185,7 @@ describe("PadBoardDialog", () => {
     expect(pad(2)).toHaveAccessibleName(/Snare \(side stick\)/);
   });
 
-  it("resets the controller's pad map, which can be undone before Save", async () => {
+  it("resets the controller's pad map, which can be undone", async () => {
     const messy: MidiDevice = {
       ...DEVICE,
       settings: settings(DEVICE.name, {
@@ -169,7 +199,13 @@ describe("PadBoardDialog", () => {
     const updates = recordUpdates(messy);
     const lane = newMidiLane("Drums", { type: "drums" }, "lane");
     const { user } = renderWithProviders(
-      <PadBoardDialog open onOpenChange={() => {}} lane={lane} onSave={() => {}} />,
+      <PadBoardDialog
+        open
+        onOpenChange={() => {}}
+        lane={lane}
+        onPadsChange={() => {}}
+        onDiscardPads={() => {}}
+      />,
     );
     await screen.findByRole("option", { name: "Pad Controller" });
     expect(pad(1)).toHaveAccessibleName(/Conga low/);
@@ -181,14 +217,20 @@ describe("PadBoardDialog", () => {
     expect(pad(1)).toHaveAccessibleName(/Conga low/);
     await user.click(screen.getByRole("button", { name: "Reset this controller's pad map" }));
     await user.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(updates).toHaveLength(1));
-    expect(updates[0]).toMatchObject({ pads: [], padNotes: [] });
+    await waitFor(() => expect(updates.length).toBeGreaterThan(0));
+    expect(updates.at(-1)).toMatchObject({ pads: [], padNotes: [] });
   });
 
   it("selects the pad that is hit, switching to its bank", async () => {
     recordUpdates({ ...DEVICE, settings: settings(DEVICE.name, { padLayout: "grid8" }) });
     renderWithProviders(
-      <PadBoardDialog open onOpenChange={() => {}} lane={null} onSave={() => {}} />,
+      <PadBoardDialog
+        open
+        onOpenChange={() => {}}
+        lane={null}
+        onPadsChange={() => {}}
+        onDiscardPads={() => {}}
+      />,
     );
     await screen.findByRole("option", { name: "Pad Controller" });
     await hit(40);
@@ -199,10 +241,119 @@ describe("PadBoardDialog", () => {
     expect(pad(2)).toHaveAccessibleName(/note 45$/);
   });
 
+  it("writes a change to the device at once, before Save", async () => {
+    const updates = recordUpdates();
+    const lane = newMidiLane("Drums", { type: "drums" }, "lane");
+    const { user } = renderWithProviders(
+      <PadBoardDialog
+        open
+        onOpenChange={() => {}}
+        lane={lane}
+        onPadsChange={() => {}}
+        onDiscardPads={() => {}}
+      />,
+    );
+    await screen.findByRole("option", { name: "Pad Controller" });
+    await user.click(pad(1));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Drum pad 1 plays" }), "38");
+    // The router reads the device for each note: the next hit already plays the snare.
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]!.pads).toEqual([{ from: 36, to: 38 }]);
+  });
+
+  it("puts a pad bank's pads on the lane at once; Save and one Undo take them back", async () => {
+    recordUpdates();
+    const { user } = renderWithProviders(<Board />);
+    await screen.findByRole("option", { name: "Pad Controller" });
+    await user.click(pad(1));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Or a drum of the kit" }), "38");
+    await user.click(screen.getByRole("radio", { name: "While held" }));
+    expect(boardLane().instrument).toEqual({
+      type: "pads",
+      pads: [expect.objectContaining({ key: 36, drum: 38, playback: "gate" })],
+    });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(boardLane().instrument).toMatchObject({ pads: [{ key: 36, drum: 38 }] });
+    act(() => void latest.lanes!.undo());
+    expect(boardLane().instrument).toEqual({ type: "pads", pads: [] });
+    expect(latest.lanes!.canUndo).toBe(false);
+  });
+
+  it("asks before closing with changes; Discard puts the device and the lane back", async () => {
+    const original = settings(DEVICE.name, { pads: [{ from: 36, to: 64 }] });
+    const updates = recordUpdates({ ...DEVICE, settings: original });
+    const { user } = renderWithProviders(<Board />);
+    await screen.findByRole("option", { name: "Pad Controller" });
+    await user.click(pad(1));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Or a drum of the kit" }), "38");
+    // A pad bank hears the pad's own note: the device's remap of it goes, live.
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]!.pads).toEqual([]);
+
+    await user.keyboard("{Escape}");
+    const ask = await screen.findByRole("alertdialog", { name: "Discard your pad changes?" });
+    await expectNoA11yViolations(ask);
+    await user.click(within(ask).getByRole("button", { name: "Keep editing" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Pad board" })).toBeInTheDocument();
+    expect(boardLane().instrument).toMatchObject({ pads: [{ key: 36, drum: 38 }] });
+
+    // The corner X asks too (the footer's Close is the first "Close").
+    await user.click(screen.getAllByRole("button", { name: "Close" }).at(-1)!);
+    await user.click(await screen.findByRole("button", { name: "Discard changes" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(updates).toHaveLength(2));
+    expect(updates[1]).toEqual(original);
+    expect(boardLane().instrument).toEqual({ type: "pads", pads: [] });
+    // Nothing is left to undo.
+    expect(latest.lanes!.canUndo).toBe(false);
+  });
+
+  it("keeps an edit made meanwhile when the pad changes are discarded", async () => {
+    recordUpdates();
+    const { user } = renderWithProviders(<Board />);
+    await screen.findByRole("option", { name: "Pad Controller" });
+    await user.click(pad(1));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Or a drum of the kit" }), "38");
+    // Something else changes the lanes while the board is open (a take that lands, say).
+    act(() => latest.lanes!.apply((a) => updateLane(a, "lane", { mute: true })));
+    await user.keyboard("{Escape}");
+    await user.click(await screen.findByRole("button", { name: "Discard changes" }));
+    expect(boardLane().instrument).toEqual({ type: "pads", pads: [] });
+    expect(boardLane().mute).toBe(true);
+  });
+
+  it("closes at once when nothing changed", async () => {
+    const updates = recordUpdates();
+    const onOpenChange = vi.fn();
+    const { user } = renderWithProviders(
+      <PadBoardDialog
+        open
+        onOpenChange={onOpenChange}
+        lane={newMidiLane("Drums", { type: "drums" }, "lane")}
+        onPadsChange={() => {}}
+        onDiscardPads={() => {}}
+      />,
+    );
+    await screen.findByRole("option", { name: "Pad Controller" });
+    await user.click(pad(3));
+    await user.click(screen.getAllByRole("button", { name: "Close" })[0]!);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(updates).toHaveLength(0);
+  });
+
   it("says how to connect a controller when there is none", async () => {
     mockTauri({ midi_devices: () => [] });
     renderWithProviders(
-      <PadBoardDialog open onOpenChange={() => {}} lane={null} onSave={() => {}} />,
+      <PadBoardDialog
+        open
+        onOpenChange={() => {}}
+        lane={null}
+        onPadsChange={() => {}}
+        onDiscardPads={() => {}}
+      />,
     );
     expect(await screen.findByText(/No MIDI device is connected/)).toBeInTheDocument();
   });
@@ -320,6 +471,42 @@ function Recorder({ audio }: { audio: AudioLanesSettings }) {
   });
   return null;
 }
+
+/** The pad board on a pad bank lane of real lanes, wired the way the workspace wires it. */
+function Board() {
+  const [mix, setMix] = useState<MixerSettings>({
+    version: 4,
+    master: 1,
+    tracks: [],
+    audio: { ...EMPTY_AUDIO, lanes: [newMidiLane("Pads", { type: "pads", pads: [] }, "lane")] },
+  });
+  const lanes = useAudioLanes({
+    mix,
+    changeMix: (action) => setMix((m) => mixerReducer(m, action)),
+    loadSource: () => new Promise(() => {}),
+    songPath: null,
+    grid,
+  });
+  const [open, setOpen] = useState(true);
+  const live = usePadBoardLane(lanes, "lane");
+  useEffect(() => {
+    latest.lanes = lanes;
+  });
+  return (
+    <PadBoardDialog
+      open={open}
+      onOpenChange={(next) => {
+        if (next) return;
+        live.finish();
+        setOpen(false);
+      }}
+      lane={lanes.audio.lanes.find((l) => l.id === "lane") ?? null}
+      onPadsChange={live.change}
+      onDiscardPads={live.discard}
+    />
+  );
+}
+const boardLane = () => latest.lanes!.audio.lanes.find((l) => l.id === "lane")!;
 
 describe("useMidiRecord", () => {
   it("plays from the playhead, then puts what was played on the lane in one undo step", async () => {

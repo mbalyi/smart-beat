@@ -3,6 +3,7 @@ import { toast } from "sonner";
 
 import type { AudioLanesController } from "@/components/audio-lanes/use-audio-lanes";
 import type { RecordTransport } from "@/components/audio-lanes/use-record-audio";
+import { liveTakeOf, liveTakeStore, type LiveTakeStore } from "@/components/midi/live-take";
 import { addLane } from "@/lib/audio-lanes/edits";
 import {
   DEFAULT_GRID,
@@ -20,6 +21,7 @@ import {
   punch,
   quietsLaneDuringTake,
   type Pass,
+  type RecordedEvent,
 } from "@/lib/midi/record";
 import {
   isTauri,
@@ -28,6 +30,7 @@ import {
   midiRecordStop,
   onMidiEvent,
   type MidiActivity,
+  type MidiRecordedBatch,
 } from "@/lib/tauri";
 
 /** A recording is running on this lane. */
@@ -35,6 +38,25 @@ interface Session {
   laneId: string;
   prefs: MidiRecordPrefs;
   span: { startMs: number; endMs: number } | null;
+  /** Where the take starts on the timeline when nothing is played before it (ms). */
+  fromMs: number;
+}
+
+/** The live take is redrawn at most this often (ms): about 30 frames a second. */
+const LIVE_FRAME_MS = 33;
+
+/** The messages of a `midi://recorded` batch that look like messages (it comes from outside). */
+function batchEvents(batch: unknown): RecordedEvent[] {
+  const events = (batch as Partial<MidiRecordedBatch> | null)?.events;
+  if (!Array.isArray(events)) return [];
+  return events.filter(
+    (e): e is RecordedEvent =>
+      !!e &&
+      Number.isFinite(e.ms) &&
+      Number.isInteger(e.status) &&
+      Number.isInteger(e.d1) &&
+      Number.isInteger(e.d2),
+  );
 }
 
 /** Writes a recording's notes into the tab (the "Write into the tab" destination). */
@@ -56,6 +78,8 @@ export function useMidiRecord(env: {
   range: () => { start: number; end: number } | null;
   ensureEngine: () => boolean;
   writeToTab?: WriteToTab;
+  /** Where the take being recorded is shown (the app's one by default). */
+  live?: LiveTakeStore;
 }) {
   const envRef = useRef(env);
   useEffect(() => {
@@ -65,6 +89,9 @@ export function useMidiRecord(env: {
   const [recording, setRecording] = useState<string | null>(null);
   const [quietLane, setQuietLane] = useState<string | null>(null);
   const [hits, setHits] = useState(0);
+  /** The messages streamed from the recorder during the take (timeline ms). */
+  const streamed = useRef<RecordedEvent[]>([]);
+  const liveStore = () => envRef.current.live ?? liveTakeStore;
 
   // Live feedback during the take: every note played on the armed lane is counted (the notes
   // themselves reach the lane when the take stops).
@@ -80,11 +107,52 @@ export function useMidiRecord(env: {
     };
   }, [recording]);
 
+  // The take as it is played: the recorder streams what it records, and the notes so far are
+  // drawn on the lane up to the playhead (held notes grow with it), about 30 times a second. The
+  // drawing reads a store of its own, so the workspace does not re-render.
+  useEffect(() => {
+    if (!recording) return;
+    let alive = true;
+    const off = onMidiEvent<MidiRecordedBatch>("midi://recorded", (batch) => {
+      const events = batchEvents(batch);
+      if (alive && events.length > 0) streamed.current = streamed.current.concat(events);
+    });
+    let frame = 0;
+    let drawnAt = -Infinity;
+    let drawn = "";
+    const draw = (now: number) => {
+      frame = requestAnimationFrame(draw);
+      const s = session.current;
+      if (!s || now - drawnAt < LIVE_FRAME_MS) return;
+      drawnAt = now;
+      const playheadMs = envRef.current.lanes.lineMs();
+      const key = `${streamed.current.length}:${Math.round(playheadMs)}`;
+      if (key === drawn) return;
+      drawn = key;
+      liveStore().set(
+        liveTakeOf(streamed.current, {
+          laneId: s.laneId,
+          playheadMs,
+          fromMs: s.fromMs,
+          span: s.span,
+          loop: s.prefs.span === "loop",
+        }),
+      );
+    };
+    frame = requestAnimationFrame(draw);
+    return () => {
+      alive = false;
+      cancelAnimationFrame(frame);
+      void off.then((stop) => Promise.resolve(stop())).catch(() => undefined);
+    };
+  }, [recording]);
+
   // Leaving mid-take lets go of every note and of the recording.
   useEffect(
     () => () => {
       if (session.current) void midiRecordStop().catch(() => undefined);
       session.current = null;
+      (envRef.current.live ?? liveTakeStore).set(null);
     },
     [],
   );
@@ -123,7 +191,14 @@ export function useMidiRecord(env: {
     player.setCountIn(prefs.countIn);
     player.seekToBar(playBar);
     player.playPause();
-    session.current = { laneId, prefs, span };
+    streamed.current = [];
+    liveStore().set(null);
+    session.current = {
+      laneId,
+      prefs,
+      span,
+      fromMs: span?.startMs ?? timelineMsAtBar(lanes.audio, grid, punchBar),
+    };
     setHits(0);
     setQuietLane(quietsLaneDuringTake(prefs.mode, prefs.destination) ? laneId : null);
     setRecording(laneId);
@@ -133,8 +208,25 @@ export function useMidiRecord(env: {
     const s = session.current;
     if (!s) return;
     session.current = null;
+    streamed.current = [];
     setRecording(null);
     setQuietLane(null);
+    const live = liveStore();
+    const shown = live.get();
+    // A discarded take goes at once; a kept one stays drawn until its clip is on the lane (the
+    // next frame), so the lane does not blink empty in between.
+    if (!keep) live.set(null);
+    try {
+      await putOnLane(s, keep);
+    } finally {
+      if (keep)
+        requestAnimationFrame(() => {
+          if (live.get() === shown) live.set(null);
+        });
+    }
+  };
+
+  const putOnLane = async (s: Session, keep: boolean) => {
     const { transport, lanes, grid, writeToTab } = envRef.current;
     const player = transport();
     player?.pause();
