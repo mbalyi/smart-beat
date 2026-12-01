@@ -63,15 +63,21 @@ beforeEach(() => {
 });
 
 describe("PadBoardDialog", () => {
-  it("lights the pad that is hit, learns which note a pad sends and gives it a drum", async () => {
+  const recordUpdates = (device: MidiDevice = DEVICE) => {
     const updates: MidiDeviceSettings[] = [];
     mockTauri({
-      midi_devices: () => [DEVICE],
+      midi_devices: () => [device],
       midi_device_update: (args) => {
         updates.push((args as { settings: MidiDeviceSettings }).settings);
-        return [DEVICE];
+        return [device];
       },
     });
+    return updates;
+  };
+  const pad = (n: number) => screen.getByRole("button", { name: new RegExp(`^Pad ${n} `) });
+
+  it("lights the pad that is hit, learns which note a pad sends and gives it a drum", async () => {
+    const updates = recordUpdates();
     const lane = newMidiLane("Pads", { type: "pads", pads: [] }, "lane");
     const onSave = vi.fn();
     const { user } = renderWithProviders(
@@ -84,20 +90,113 @@ describe("PadBoardDialog", () => {
     await screen.findByRole("option", { name: "Pad Controller" });
 
     await hit(37);
-    expect(
-      within(screen.getByRole("button", { name: /^Pad 2 / })).getByTestId("midi-activity-light"),
-    ).toBeInTheDocument();
+    expect(within(pad(2)).getByTestId("midi-activity-light")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /^Pad 2 / }));
+    await user.click(pad(2));
     await user.click(screen.getByRole("button", { name: "Learn: hit the pad" }));
     await hit(48);
     expect(screen.getByText("It sends note 48.")).toBeInTheDocument();
     await user.selectOptions(screen.getByRole("combobox", { name: "Or a drum of the kit" }), "38");
+    expect(pad(2)).toHaveAccessibleName(/Snare \(hit\)/);
     await expectNoA11yViolations(screen.getByRole("dialog"));
     await user.click(screen.getByRole("button", { name: "Save" }));
-    expect(onSave).toHaveBeenCalledWith([expect.objectContaining({ key: 37, drum: 38 })], []);
+    // A pad bank's slot is keyed by the note the pad sends, and the device keeps no remap for it.
+    expect(onSave).toHaveBeenCalledWith([expect.objectContaining({ key: 48, drum: 38 })], []);
     await waitFor(() => expect(updates).toHaveLength(1));
-    expect(updates[0]!.pads).toContainEqual({ from: 48, to: 37 });
+    expect(updates[0]).toMatchObject({ padNotes: [255, 48], pads: [] });
+  });
+
+  it("never changes a drum kit lane's instrument on Save", async () => {
+    const updates = recordUpdates();
+    const lane = newMidiLane("Drums", { type: "drums" }, "lane");
+    const onSave = vi.fn();
+    const { user } = renderWithProviders(
+      <PadBoardDialog open onOpenChange={() => {}} lane={lane} onSave={onSave} />,
+    );
+    await screen.findByRole("option", { name: "Pad Controller" });
+    expect(pad(2)).toHaveAccessibleName(/Snare \(side stick\)/);
+    await user.click(screen.getByRole("button", { name: "Drum kit layout" }));
+    expect(pad(2)).toHaveAccessibleName(/Snare \(hit\)/);
+    expect(pad(3)).toHaveAccessibleName(/Hi-Hat \(closed\)/);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSave).not.toHaveBeenCalled();
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]!.pads).toContainEqual({ from: 37, to: 38 });
+  });
+
+  it("lays out a drum lane's pads and a pad bank's pads with the presets", async () => {
+    recordUpdates();
+    const drums = newMidiLane("Drums", { type: "drums" }, "lane");
+    const { user, unmount } = renderWithProviders(
+      <PadBoardDialog open onOpenChange={() => {}} lane={drums} onSave={() => {}} />,
+    );
+    await screen.findByRole("option", { name: "Pad Controller" });
+    await user.click(screen.getByRole("button", { name: "Drum kit layout" }));
+    expect(pad(1)).toHaveAccessibleName(/Kick \(hit\)/);
+    await user.click(screen.getByRole("button", { name: "One pad per note" }));
+    expect(pad(3)).toHaveAccessibleName(/Snare \(hit\)/);
+    await user.click(screen.getByRole("button", { name: "Drum kit layout" }));
+    expect(pad(3)).toHaveAccessibleName(/Hi-Hat \(closed\)/);
+    await user.click(screen.getByRole("button", { name: "As the controller sends" }));
+    expect(pad(3)).toHaveAccessibleName(/Snare \(hit\)/);
+    unmount();
+
+    const bank = newMidiLane("Pads", { type: "pads", pads: [] }, "lane");
+    renderWithProviders(
+      <PadBoardDialog open onOpenChange={() => {}} lane={bank} onSave={() => {}} />,
+    );
+    await screen.findByRole("option", { name: "Pad Controller" });
+    expect(pad(1)).toHaveAccessibleName(/Empty/);
+    expect(screen.queryByRole("button", { name: "As the controller sends" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Drum kit layout" }));
+    expect(pad(1)).toHaveAccessibleName(/Kick \(hit\)/);
+    expect(pad(2)).toHaveAccessibleName(/Snare \(hit\)/);
+    await user.click(screen.getByRole("button", { name: "One pad per note" }));
+    expect(pad(2)).toHaveAccessibleName(/Snare \(side stick\)/);
+  });
+
+  it("resets the controller's pad map, which can be undone before Save", async () => {
+    const messy: MidiDevice = {
+      ...DEVICE,
+      settings: settings(DEVICE.name, {
+        padNotes: [255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 70],
+        pads: [
+          { from: 36, to: 64 },
+          { from: 37, to: 65 },
+        ],
+      }),
+    };
+    const updates = recordUpdates(messy);
+    const lane = newMidiLane("Drums", { type: "drums" }, "lane");
+    const { user } = renderWithProviders(
+      <PadBoardDialog open onOpenChange={() => {}} lane={lane} onSave={() => {}} />,
+    );
+    await screen.findByRole("option", { name: "Pad Controller" });
+    expect(pad(1)).toHaveAccessibleName(/Conga low/);
+    expect(pad(13)).toHaveAccessibleName(/note 70$/);
+    await user.click(screen.getByRole("button", { name: "Reset this controller's pad map" }));
+    expect(pad(1)).toHaveAccessibleName(/Kick \(hit\)/);
+    expect(pad(13)).toHaveAccessibleName(/note 48$/);
+    await user.click(screen.getByRole("button", { name: "Undo the reset" }));
+    expect(pad(1)).toHaveAccessibleName(/Conga low/);
+    await user.click(screen.getByRole("button", { name: "Reset this controller's pad map" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]).toMatchObject({ pads: [], padNotes: [] });
+  });
+
+  it("selects the pad that is hit, switching to its bank", async () => {
+    recordUpdates({ ...DEVICE, settings: settings(DEVICE.name, { padLayout: "grid8" }) });
+    renderWithProviders(
+      <PadBoardDialog open onOpenChange={() => {}} lane={null} onSave={() => {}} />,
+    );
+    await screen.findByRole("option", { name: "Pad Controller" });
+    await hit(40);
+    expect(pad(5)).toHaveAttribute("aria-pressed", "true");
+    await hit(45);
+    expect(screen.getByRole("radio", { name: "Bank B" })).toBeChecked();
+    expect(pad(2)).toHaveAttribute("aria-pressed", "true");
+    expect(pad(2)).toHaveAccessibleName(/note 45$/);
   });
 
   it("says how to connect a controller when there is none", async () => {

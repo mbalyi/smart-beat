@@ -13,14 +13,15 @@ pub mod mapping;
 pub mod message;
 
 use std::collections::HashMap;
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
-use crate::audio::AudioState;
+use crate::audio::lanes::TimelineClock;
+use crate::audio::{ArmedLive, AudioState};
 use crate::error::{CommandError, ErrorKind};
 use mapping::{DeviceSettings, DeviceStore, PadPreset, Routed, settings_for};
 use message::MidiMessage;
@@ -33,6 +34,10 @@ const SCAN_EVERY: Duration = Duration::from_millis(1_500);
 const MAX_RECORDED: usize = 200_000;
 /// The most messages one injection call carries.
 const MAX_INJECT: usize = 256;
+/// The most waiting messages played before the app is told about them.
+const MAX_BATCH: usize = 64;
+/// How often a knob, bend or pressure stream is shown to the app at most.
+const ACTIVITY_EVERY: Duration = Duration::from_millis(30);
 
 /// A message from a device, with when it arrived.
 struct Incoming {
@@ -277,56 +282,101 @@ fn connect(name: &str, tx: Sender<Incoming>) -> Result<midir::MidiInputConnectio
         .map_err(|e| e.to_string())
 }
 
+/// Plays, records and reports what the devices send. Every message waiting is played first
+/// (a chord's notes reach the engine together); the app hears about them afterwards, and
+/// continuous controls at most every [`ACTIVITY_EVERY`].
 fn route_loop<R: Runtime>(app: AppHandle<R>, inner: Arc<Mutex<Inner>>, rx: Receiver<Incoming>) {
     let audio = app.state::<AudioState>();
     let clock = audio.timeline_clock();
-    while let Ok(incoming) = rx.recv() {
-        let Some(message) = MidiMessage::decode(&incoming.bytes[..incoming.len]) else {
-            continue;
+    let mut gate = ActivityGate::default();
+    let mut routed: Vec<Routing> = Vec::with_capacity(MAX_BATCH);
+    loop {
+        let first = match gate.wait(Instant::now()) {
+            Some(wait) => match rx.recv_timeout(wait) {
+                Ok(incoming) => Some(incoming),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => break,
+            },
+            None => match rx.recv() {
+                Ok(incoming) => Some(incoming),
+                Err(_) => break,
+            },
         };
-        let settings = {
-            let inner = inner.lock().unwrap();
-            settings_for(&inner.settings, &incoming.device)
-                .cloned()
-                .unwrap_or_else(|| DeviceSettings::new(&incoming.device))
-        };
+        if let Some(first) = first {
+            // Read once per batch: never the engine state's lock (see `AudioState::armed_live`).
+            let armed = audio.armed_live();
+            let batch = std::iter::once(first).chain(std::iter::from_fn(|| rx.try_recv().ok()));
+            for incoming in batch.take(MAX_BATCH) {
+                routed.extend(route_message(&incoming, &inner, armed.as_ref(), &clock));
+            }
+        }
+        let now = Instant::now();
+        for routing in routed.drain(..) {
+            if let Some(control) = routing.control {
+                let _ = app.emit("midi://control", control);
+            }
+            if let Some(activity) = gate.offer(routing.activity, now) {
+                let _ = app.emit("midi://activity", activity);
+            }
+        }
+        if let Some(activity) = gate.due(now) {
+            let _ = app.emit("midi://activity", activity);
+        }
+    }
+}
+
+/// What the app hears about one message (sent after the note is on its way to the engine).
+struct Routing {
+    activity: Activity,
+    control: Option<ControlEvent>,
+}
+
+/// Settings of a device never set up (the defaults route every message as sent).
+static UNKNOWN_DEVICE: LazyLock<DeviceSettings> = LazyLock::new(|| DeviceSettings::new(""));
+
+/// Routes one message: applies the device's settings, pushes a note for the armed lane onto
+/// its lock-free queue (the audio thread plays it at its next 64-frame block), then remembers
+/// held notes and records it. Returns what to tell the app (bytes that are not MIDI: nothing).
+fn route_message(
+    incoming: &Incoming,
+    inner: &Mutex<Inner>,
+    armed: Option<&ArmedLive>,
+    clock: &TimelineClock,
+) -> Option<Routing> {
+    let message = MidiMessage::decode(&incoming.bytes[..incoming.len])?;
+    let (routed, offset_ms) = {
+        let inner = inner.lock().unwrap();
+        let settings = settings_for(&inner.settings, &incoming.device);
         let routed = if &*incoming.device == ON_SCREEN {
             Routed::Play(message)
         } else {
-            settings.route(message)
+            settings.unwrap_or(&UNKNOWN_DEVICE).route(message)
         };
-        let _ = app.emit(
-            "midi://activity",
-            activity(&incoming.device, message, routed),
-        );
-        match routed {
-            Routed::Ignored => {}
-            Routed::Action(action, value) => {
-                let _ = app.emit(
-                    "midi://control",
-                    ControlEvent {
-                        action,
-                        value: value.map(|v| v.0),
-                        relative: value.is_some_and(|v| v.1),
-                    },
-                );
-            }
-            Routed::Play(played) => {
-                let Some(bytes) = played.bytes() else {
-                    continue;
-                };
-                let lane = audio.live_lane();
-                let mut inner = inner.lock().unwrap();
-                track_held(&mut inner.held, played, lane.as_deref());
-                if let Some(lane) = &lane {
-                    let _ = audio.live_queue(lane).push(bytes);
+        (routed, settings.map_or(0.0, |s| s.offset_ms))
+    };
+    let mut control = None;
+    match routed {
+        Routed::Ignored => {}
+        Routed::Action(action, value) => {
+            control = Some(ControlEvent {
+                action,
+                value: value.map(|v| v.0),
+                relative: value.is_some_and(|v| v.1),
+            });
+        }
+        Routed::Play(played) => {
+            if let Some(bytes) = played.bytes() {
+                if let Some(armed) = armed {
+                    let _ = armed.queue.push(bytes);
                 }
+                let mut inner = inner.lock().unwrap();
+                track_held(&mut inner.held, played, armed.map(|a| &*a.lane));
                 if let Some(rec) = &mut inner.recording
                     && rec.events.len() < MAX_RECORDED
                     && let Some(ms) = clock.timeline_ms(incoming.at, rec.latency_ms)
                 {
                     rec.events.push(RecordedEvent {
-                        ms: ms + settings.offset_ms,
+                        ms: ms + offset_ms,
                         status: bytes[0],
                         d1: bytes[1],
                         d2: bytes[2],
@@ -334,6 +384,61 @@ fn route_loop<R: Runtime>(app: AppHandle<R>, inner: Arc<Mutex<Inner>>, rx: Recei
                 }
             }
         }
+    }
+    Some(Routing {
+        activity: activity(&incoming.device, message, routed),
+        control,
+    })
+}
+
+/// Keeps a stream of knob, bend or pressure messages from flooding the app with activity:
+/// notes, programs and transport always pass; a continuous control passes at most every
+/// [`ACTIVITY_EVERY`], and the latest one held back is sent when that time is up.
+#[derive(Default)]
+struct ActivityGate {
+    last: Option<Instant>,
+    pending: Option<Activity>,
+}
+
+impl ActivityGate {
+    fn continuous(activity: &Activity) -> bool {
+        matches!(activity.kind, "cc" | "bend" | "pressure")
+    }
+
+    /// What to send now (none: held back, or replaced by a newer one).
+    fn offer(&mut self, activity: Activity, now: Instant) -> Option<Activity> {
+        if !Self::continuous(&activity) {
+            return Some(activity);
+        }
+        if self
+            .last
+            .is_some_and(|last| now.duration_since(last) < ACTIVITY_EVERY)
+        {
+            self.pending = Some(activity);
+            return None;
+        }
+        self.last = Some(now);
+        self.pending = None;
+        Some(activity)
+    }
+
+    /// The control held back, once its time is up.
+    fn due(&mut self, now: Instant) -> Option<Activity> {
+        let wait = self.wait(now)?;
+        if !wait.is_zero() {
+            return None;
+        }
+        self.last = Some(now);
+        self.pending.take()
+    }
+
+    /// How long until the held-back control is due (none: nothing held back).
+    fn wait(&self, now: Instant) -> Option<Duration> {
+        self.pending.as_ref()?;
+        let since = self
+            .last
+            .map_or(ACTIVITY_EVERY, |last| now.duration_since(last));
+        Some(ACTIVITY_EVERY.saturating_sub(since))
     }
 }
 
@@ -508,6 +613,159 @@ mod tests {
         assert_eq!(held.len(), 1);
         track_held(&mut held, MidiMessage::NoteOff { chan: 9, key: 36 }, None);
         assert!(held.is_empty());
+    }
+
+    fn incoming(device: &str, bytes: &[u8]) -> Incoming {
+        let mut buf = [0u8; 8];
+        buf[..bytes.len()].copy_from_slice(bytes);
+        Incoming {
+            device: Arc::from(device),
+            at: Instant::now(),
+            bytes: buf,
+            len: bytes.len(),
+        }
+    }
+
+    fn armed() -> ArmedLive {
+        ArmedLive {
+            lane: Arc::from("lane-1"),
+            queue: crate::audio::lanes::midi::live_queue(),
+        }
+    }
+
+    #[test]
+    fn a_device_note_is_on_the_armed_lane_queue_when_routing_returns() {
+        let inner = Mutex::new(Inner::default());
+        let armed = armed();
+        let routing = route_message(
+            &incoming("Pads", &[0x99, 36, 100]),
+            &inner,
+            Some(&armed),
+            &TimelineClock::default(),
+        )
+        .expect("a note on is MIDI");
+        // The note is already queued for the audio thread; the app is told only afterwards,
+        // from what routing returned.
+        assert_eq!(armed.queue.pop(), Some([0x99, 36, 100]));
+        assert!(armed.queue.is_empty());
+        assert_eq!(
+            (routing.activity.kind, routing.activity.plays),
+            ("note", Some(36))
+        );
+        assert!(routing.control.is_none());
+        assert_eq!(
+            inner.lock().unwrap().held.get(&(9, 36)).map(String::as_str),
+            Some("lane-1")
+        );
+    }
+
+    #[test]
+    fn routing_applies_the_pad_map_and_records_the_played_note() {
+        let mut settings = DeviceSettings::new("Pads");
+        settings.pads = vec![mapping::PadRoute { from: 37, to: 38 }];
+        settings.offset_ms = -5.0;
+        let inner = Mutex::new(Inner {
+            settings: vec![settings],
+            recording: Some(Recording {
+                latency_ms: 0.0,
+                events: Vec::new(),
+            }),
+            ..Default::default()
+        });
+        let clock = TimelineClock::default();
+        clock.mark(Some((2.0, 1.0)));
+        let armed = armed();
+        route_message(
+            &incoming("Pads", &[0x99, 37, 90]),
+            &inner,
+            Some(&armed),
+            &clock,
+        );
+        assert_eq!(armed.queue.pop(), Some([0x99, 38, 90]));
+        let inner = inner.lock().unwrap();
+        let events = &inner.recording.as_ref().unwrap().events;
+        assert_eq!(events.len(), 1);
+        assert_eq!((events[0].d1, events[0].d2), (38, 90));
+        assert!(
+            (events[0].ms - (2_000.0 - 5.0)).abs() < 50.0,
+            "{}",
+            events[0].ms
+        );
+    }
+
+    #[test]
+    fn without_an_armed_lane_a_note_is_only_reported() {
+        let inner = Mutex::new(Inner::default());
+        let routing = route_message(
+            &incoming("Keys", &[0x90, 60, 64]),
+            &inner,
+            None,
+            &TimelineClock::default(),
+        )
+        .unwrap();
+        assert_eq!(routing.activity.kind, "note");
+        assert!(inner.lock().unwrap().held.is_empty());
+        assert!(
+            route_message(
+                &incoming("Keys", &[0x12]),
+                &inner,
+                None,
+                &TimelineClock::default()
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn routing_one_note_takes_microseconds() {
+        let mut settings = DeviceSettings::new("Pads");
+        settings.pads = mapping::preset_pads(PadPreset::GmKit, 36, 16);
+        let inner = Mutex::new(Inner {
+            settings: vec![settings],
+            ..Default::default()
+        });
+        let armed = armed();
+        let clock = TimelineClock::default();
+        let message = incoming("Pads", &[0x99, 36, 100]);
+        let runs = 2_000;
+        let started = Instant::now();
+        for _ in 0..runs {
+            route_message(&message, &inner, Some(&armed), &clock);
+            armed.queue.pop();
+        }
+        let each = started.elapsed() / runs;
+        // Typically about a microsecond (debug build); a millisecond would be audible.
+        assert!(each < Duration::from_millis(1), "{each:?} per note");
+    }
+
+    fn knob(value: i32) -> Activity {
+        Activity {
+            device: "Pads".into(),
+            kind: "cc",
+            chan: 0,
+            number: 1,
+            value,
+            plays: None,
+        }
+    }
+
+    #[test]
+    fn knob_streams_are_coalesced_but_notes_always_pass() {
+        let mut gate = ActivityGate::default();
+        let t0 = Instant::now();
+        assert_eq!(gate.offer(knob(1), t0).map(|a| a.value), Some(1));
+        assert!(gate.offer(knob(2), t0).is_none());
+        assert!(gate.offer(knob(3), t0 + Duration::from_millis(5)).is_none());
+        let note = Activity {
+            kind: "note",
+            ..knob(100)
+        };
+        assert_eq!(gate.offer(note, t0).map(|a| a.kind), Some("note"));
+        // The latest held-back value is sent once its time is up.
+        assert_eq!(gate.wait(t0), Some(ACTIVITY_EVERY));
+        assert!(gate.due(t0 + Duration::from_millis(10)).is_none());
+        assert_eq!(gate.due(t0 + ACTIVITY_EVERY).map(|a| a.value), Some(3));
+        assert_eq!(gate.wait(t0 + ACTIVITY_EVERY), None);
     }
 
     #[test]

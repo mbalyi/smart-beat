@@ -167,7 +167,7 @@ declare global {
           shownInScore?: boolean;
           /** A MIDI lane (ADR 0006) and its sound. */
           kind?: "midi";
-          instrument?: unknown;
+          instrument?: { type: string };
           clips: {
             startMs: number;
             take: number;
@@ -181,7 +181,11 @@ declare global {
     } | null;
     __engineSources: Record<string, { type: string; path?: string; entry?: string }>;
     /** MIDI input fakes (e2e/tauri-mock.js): devices, what a recording returns, what was sent. */
-    __midiDevices?: { name: string; connected: boolean; settings: { pads: unknown[] } }[];
+    __midiDevices?: {
+      name: string;
+      connected: boolean;
+      settings: { pads: unknown[]; padNotes?: number[] };
+    }[];
     __midiRecorded?: { ms: number; status: number; d1: number; d2: number }[];
     __midiRecording?: boolean;
     __midiArmed?: string | null;

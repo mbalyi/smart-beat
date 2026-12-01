@@ -19,11 +19,12 @@ import { cn } from "@/lib/utils";
  * The bar shown while a MIDI lane is armed (ADR 0006): which devices it listens to (with a light
  * that flashes on every note), how the next take records (mode, start, count-in, where the
  * result goes, input quantize), the on-screen and computer-keyboard input, and Record. While
- * recording it shows Stop and Cancel.
+ * recording it shows how many notes the take has so far, Stop and Cancel.
  */
 export function MidiArmedBar({
   laneName,
   recording,
+  hits = 0,
   onRecord,
   onStop,
   onCancel,
@@ -33,6 +34,8 @@ export function MidiArmedBar({
 }: {
   laneName: string;
   recording: boolean;
+  /** Notes played during the take so far (shown while recording). */
+  hits?: number;
   onRecord: () => void;
   onStop: () => void;
   onCancel: () => void;
@@ -80,6 +83,14 @@ export function MidiArmedBar({
           <ActivityLight at={activity?.at ?? null} />
           {source}
         </span>
+        {recording && (
+          <span
+            data-testid="midi-take-hits"
+            className="rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive tabular-nums"
+          >
+            {hits === 1 ? "1 note" : `${hits} notes`}
+          </span>
+        )}
         <div className="ml-auto flex gap-1">
           {recording ? (
             <>

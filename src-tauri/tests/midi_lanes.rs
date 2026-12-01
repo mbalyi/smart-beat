@@ -11,7 +11,7 @@ use smart_beat_lib::audio::chain::{Chain, EffectSlot};
 use smart_beat_lib::audio::engine::{BLOCK, Engine, POLYPHONY};
 use smart_beat_lib::audio::lanes::midi::{LaneSound, LiveQueue, channel_for, live_queue};
 use smart_beat_lib::audio::lanes::pads::{Pad, PadBank, PadSampler};
-use smart_beat_lib::audio::lanes::{LaneInputs, PreparedLanes, prepare};
+use smart_beat_lib::audio::lanes::{LaneInputs, PreparedLanes, TimelineClock, prepare};
 use smart_beat_lib::audio::parse_sound_font;
 use smart_beat_lib::audio::song::{Song, SongData};
 use smart_beat_lib::audio_lanes::{AudioClip, AudioLane, AudioLanes, AudioTake};
@@ -108,8 +108,12 @@ fn tone() -> Arc<DecodedAudio> {
 }
 
 fn prepared(engine: &Engine, lane: AudioLane, live: &LiveQueue) -> PreparedLanes {
+    prepared_lanes(engine, vec![lane], live)
+}
+
+fn prepared_lanes(engine: &Engine, lanes: Vec<AudioLane>, live: &LiveQueue) -> PreparedLanes {
     let audio = AudioLanes {
-        lanes: vec![lane],
+        lanes,
         ..Default::default()
     };
     let synths = engine.synth_source();
@@ -213,4 +217,137 @@ fn a_pad_bank_plays_its_sample_and_live_notes_sound_on_an_armed_lane_while_stopp
     live.push([0x90, 36, 127]).unwrap();
     let heard = render(&mut engine, 0.2);
     assert!(rms(&heard) > 0.1, "the armed lane plays live hits");
+}
+
+/// A drum kit lane (the default "Drum kit" instrument) with `notes`, armed for live playing.
+fn armed_drums(engine: &mut Engine, notes: Vec<MidiNote>, live: &LiveQueue) {
+    let lane = midi_lane(LaneInstrument::Drums, notes);
+    let prepared = prepared(engine, lane, live);
+    drop(engine.set_lanes(Some(prepared)));
+    engine.set_live_midi(Some("midi".into()));
+}
+
+/// A snare hit played live (channel 10, as the on-screen pads send it).
+fn hit(live: &LiveQueue) {
+    live.push([0x99, 38, 120]).unwrap();
+}
+
+#[test]
+fn an_armed_drum_lane_sounds_live_hits_while_stopped_and_while_the_song_plays() {
+    let mut engine = engine();
+    let live = live_queue();
+    armed_drums(&mut engine, vec![], &live);
+
+    hit(&live);
+    let stopped = render(&mut engine, 0.2);
+    assert!(rms(&stopped) > 0.005, "heard while stopped");
+    render(&mut engine, 1.0);
+
+    engine.play();
+    render(&mut engine, 0.3);
+    hit(&live);
+    let playing = render(&mut engine, 0.2);
+    assert!(rms(&playing) > 0.005, "heard while the song plays");
+}
+
+#[test]
+fn live_hits_keep_sounding_after_the_lanes_are_rebuilt_mid_take() {
+    let mut engine = engine();
+    let live = live_queue();
+    // The lane already has a clip (an earlier take); recording rebuilds it without its clips.
+    armed_drums(&mut engine, vec![note(3_000.0, 100.0, 36)], &live);
+    engine.play();
+    render(&mut engine, 0.3);
+    let empty = midi_lane(LaneInstrument::Drums, vec![]);
+    let rebuilt = prepared(&engine, empty, &live);
+    drop(engine.set_lanes(Some(rebuilt)));
+    render(&mut engine, 0.05);
+    hit(&live);
+    let after = render(&mut engine, 0.2);
+    assert!(
+        rms(&after) > 0.005,
+        "a hit right after the rebuild is heard"
+    );
+    render(&mut engine, 0.3);
+    hit(&live);
+    let later = render(&mut engine, 0.2);
+    assert!(rms(&later) > 0.005, "and later ones too");
+}
+
+#[test]
+fn a_hit_played_in_the_block_of_a_rebuild_is_not_cut_off() {
+    let mut engine = engine();
+    let live = live_queue();
+    armed_drums(&mut engine, vec![], &live);
+    engine.play();
+    render(&mut engine, 0.3);
+    // The hit reaches the queue, then the lanes are rebuilt before the next block plays it.
+    hit(&live);
+    let empty = midi_lane(LaneInstrument::Drums, vec![]);
+    let rebuilt = prepared(&engine, empty, &live);
+    drop(engine.set_lanes(Some(rebuilt)));
+    let after = render(&mut engine, 0.2);
+    assert!(rms(&after) > 0.005, "the hit is heard");
+}
+
+#[test]
+fn a_recorded_drum_clip_plays_back() {
+    let mut engine = engine();
+    let live = live_queue();
+    let mut kick = note(300.0, 100.0, 38);
+    kick.chan = 9;
+    armed_drums(&mut engine, vec![kick], &live);
+    engine.set_live_midi(None);
+    engine.play();
+    let l = render(&mut engine, 0.8);
+    assert!(rms(at(&l, 0.0, 0.25)) < 1e-4, "silent before the hit");
+    assert!(rms(at(&l, 0.3, 0.6)) > 0.005, "the recorded hit sounds");
+}
+
+#[test]
+fn an_armed_lane_is_heard_alongside_another_lane_that_is_soloed() {
+    let mut engine = engine();
+    let live = live_queue();
+    let drums = midi_lane(LaneInstrument::Drums, vec![]);
+    let mut soloed = midi_lane(LaneInstrument::Drums, vec![]);
+    soloed.id = "other".into();
+    soloed.params.solo = true;
+    drop(engine.set_lanes(Some(prepared_lanes(&engine, vec![drums, soloed], &live))));
+    engine.set_live_midi(Some("midi".into()));
+    hit(&live);
+    let stopped = render(&mut engine, 0.2);
+    assert!(rms(&stopped) > 0.005, "heard while stopped");
+    render(&mut engine, 1.0);
+    engine.play();
+    render(&mut engine, 0.3);
+    hit(&live);
+    let playing = render(&mut engine, 0.2);
+    assert!(rms(&playing) > 0.005, "heard while the song plays");
+}
+
+#[test]
+fn the_timeline_clock_runs_while_the_song_plays_and_stops_with_it() {
+    let mut engine = engine();
+    let clock = Arc::new(TimelineClock::default());
+    engine.set_clock(clock.clone());
+    armed_drums(&mut engine, vec![], &live_queue());
+    render(&mut engine, 0.1);
+    let now = std::time::Instant::now();
+    assert_eq!(
+        clock.timeline_ms(now, 0.0),
+        None,
+        "stopped: nothing is recorded"
+    );
+    engine.play();
+    render(&mut engine, 0.5);
+    let ms = clock
+        .timeline_ms(std::time::Instant::now(), 0.0)
+        .expect("playing: a played note has a place in the song");
+    assert!(
+        (400.0..1_000.0).contains(&ms),
+        "about half a second in, got {ms}"
+    );
+    engine.pause();
+    render(&mut engine, 0.1);
+    assert_eq!(clock.timeline_ms(std::time::Instant::now(), 0.0), None);
 }

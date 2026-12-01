@@ -24,6 +24,13 @@ pub const LOW_LATENCY_FRAMES: u32 = 128;
 /// About 5 ms at 48 kHz. Large default device callbacks also delay isolated plugins.
 const TARGET_BUFFER_FRAMES: u32 = 256;
 
+/// Whether an output runs with the small buffer of [`LOW_LATENCY_FRAMES`]: while the monitor
+/// track listens, or while a MIDI lane is played live (armed or monitored), so a pad or key is
+/// heard a few ms after it is hit. Every [`Output::open`] asks this.
+pub fn wants_low_latency(monitor_open: bool, midi_live: bool) -> bool {
+    monitor_open || midi_live
+}
+
 /// What the callback publishes for the UI.
 #[derive(Default)]
 pub struct Published {
@@ -298,6 +305,22 @@ mod tests {
             Fixed(64)
         );
         assert_eq!(preferred_buffer_size(Unknown, true), Fixed(128));
+    }
+
+    #[test]
+    fn an_armed_midi_lane_asks_for_the_small_buffer_like_the_monitor() {
+        assert!(!wants_low_latency(false, false));
+        assert!(wants_low_latency(true, false));
+        assert!(wants_low_latency(false, true));
+        assert!(wants_low_latency(true, true));
+        // 128 frames at 48 kHz: 2.7 ms in the buffer instead of 5.3 ms.
+        assert_eq!(
+            preferred_buffer_size(
+                cpal::SupportedBufferSize::Range { min: 15, max: 4096 },
+                wants_low_latency(false, true)
+            ),
+            cpal::BufferSize::Fixed(LOW_LATENCY_FRAMES)
+        );
     }
 
     #[test]

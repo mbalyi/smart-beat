@@ -14,8 +14,21 @@ import { newMidiLane } from "@/lib/audio-lanes/model";
 import { timelineMsAtBar, type SongGrid } from "@/lib/audio-lanes/sync";
 import { errorText } from "@/lib/errors";
 import { readMidiPrefs, type MidiRecordPrefs } from "@/lib/midi/prefs";
-import { applyRecording, eventsToPasses, punch, type Pass } from "@/lib/midi/record";
-import { midiPanic, midiRecordStart, midiRecordStop } from "@/lib/tauri";
+import {
+  applyRecording,
+  eventsToPasses,
+  punch,
+  quietsLaneDuringTake,
+  type Pass,
+} from "@/lib/midi/record";
+import {
+  isTauri,
+  midiPanic,
+  midiRecordStart,
+  midiRecordStop,
+  onMidiEvent,
+  type MidiActivity,
+} from "@/lib/tauri";
 
 /** A recording is running on this lane. */
 interface Session {
@@ -50,6 +63,22 @@ export function useMidiRecord(env: {
   });
   const session = useRef<Session | null>(null);
   const [recording, setRecording] = useState<string | null>(null);
+  const [quietLane, setQuietLane] = useState<string | null>(null);
+  const [hits, setHits] = useState(0);
+
+  // Live feedback during the take: every note played on the armed lane is counted (the notes
+  // themselves reach the lane when the take stops).
+  useEffect(() => {
+    if (!recording || !isTauri()) return;
+    let alive = true;
+    const off = onMidiEvent<MidiActivity>("midi://activity", (a) => {
+      if (alive && a.kind === "note" && a.plays !== null) setHits((n) => n + 1);
+    });
+    return () => {
+      alive = false;
+      void off.then((stop) => Promise.resolve(stop())).catch(() => undefined);
+    };
+  }, [recording]);
 
   // Leaving mid-take lets go of every note and of the recording.
   useEffect(
@@ -95,6 +124,8 @@ export function useMidiRecord(env: {
     player.seekToBar(playBar);
     player.playPause();
     session.current = { laneId, prefs, span };
+    setHits(0);
+    setQuietLane(quietsLaneDuringTake(prefs.mode, prefs.destination) ? laneId : null);
     setRecording(laneId);
   };
 
@@ -103,6 +134,7 @@ export function useMidiRecord(env: {
     if (!s) return;
     session.current = null;
     setRecording(null);
+    setQuietLane(null);
     const { transport, lanes, grid, writeToTab } = envRef.current;
     const player = transport();
     player?.pause();
@@ -155,6 +187,10 @@ export function useMidiRecord(env: {
   return {
     /** The lane being recorded (null: none). */
     recording,
+    /** The lane whose own notes are quiet under the take (null: none, they stay heard). */
+    quietLane,
+    /** Notes played during the take so far. */
+    hits,
     start: (laneId: string) => start(laneId),
     stop: () => finish(true),
     discard: () => finish(false),

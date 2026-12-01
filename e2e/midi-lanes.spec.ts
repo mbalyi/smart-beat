@@ -176,6 +176,13 @@ test.describe("MIDI lanes", () => {
   test("the pad board learns a pad and saves the pad map with the device", async ({ app }) => {
     await openWithEngine(app);
     await addMidiLane(app);
+    const instrument = () =>
+      app.evaluate(
+        () => window.__engineLanes?.audio.lanes.find((l) => l.kind === "midi")?.instrument?.type,
+      );
+    await expect.poll(instrument).toBeTruthy();
+    const before = await instrument();
+    expect(before).not.toBe("pads");
     await app.getByRole("button", { name: "Record on the lane MIDI 1" }).click();
     await app
       .getByRole("region", { name: "Armed MIDI lane" })
@@ -196,10 +203,24 @@ test.describe("MIDI lanes", () => {
     );
     await expect(board.getByText("It sends note 50.")).toBeVisible();
     await board.getByRole("combobox", { name: "Drum pad 3 plays" }).selectOption("46");
+    await expect(board.getByRole("button", { name: /^Pad 3 / })).toContainText("Hi-Hat (open)");
+    await board.getByRole("button", { name: "Drum kit layout" }).click();
+    await expect(board.getByRole("button", { name: /^Pad 2 / })).toContainText("Snare (hit)");
+    await board.getByRole("combobox", { name: "Drum pad 3 plays" }).selectOption("46");
     await board.getByRole("button", { name: "Save" }).click();
     await expect(board).toBeHidden();
     await expect
       .poll(() => app.evaluate(() => window.__midiDevices?.[0]?.settings.pads))
-      .toContainEqual({ from: 50, to: 46 });
+      .toEqual(
+        expect.arrayContaining([
+          { from: 50, to: 46 },
+          { from: 37, to: 38 },
+        ]),
+      );
+    await expect
+      .poll(() => app.evaluate(() => window.__midiDevices?.[0]?.settings.padNotes))
+      .toEqual([255, 255, 50]);
+    // The lane keeps its instrument: the pad board never turns it into an empty pad bank.
+    await expect.poll(instrument).toBe(before);
   });
 });
