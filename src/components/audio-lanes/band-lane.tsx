@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
+import { isDrumLane } from "@/lib/midi-editor/controllers";
 
 import { dropCopyOrSlip } from "@/components/audio-lanes/clip-copy-slip";
 import { handleClipKey } from "@/components/audio-lanes/clip-keys";
@@ -8,6 +9,7 @@ import { LaneContextMenu } from "@/components/audio-lanes/lane-context-menu";
 import { LaneHeader } from "@/components/audio-lanes/lane-header";
 import { LaneResizeHandle } from "@/components/audio-lanes/lane-resize-handle";
 import { MarqueeBox } from "@/components/audio-lanes/selection-overlay";
+import { LiveTakeOverlay } from "@/components/midi/live-take-overlay";
 import type { AudioLanesController } from "@/components/audio-lanes/use-audio-lanes";
 import { useMarquee } from "@/components/audio-lanes/use-marquee";
 import type { BarBounds } from "@/lib/audio-lanes/bar-bounds";
@@ -186,6 +188,7 @@ export function BandLane({
                 key={clip.id}
                 clip={clip}
                 laneName={lane.name}
+                drums={isDrumLane(lane)}
                 color={color}
                 info={lanes.infos.get(clip.takes[clip.take]?.sourceId ?? "")}
                 missing={clip.takes.some((t) => lanes.missing.has(t.sourceId))}
@@ -210,6 +213,15 @@ export function BandLane({
               />
             );
           })}
+          {lane.kind === "midi" && (
+            <LiveTakeOverlay
+              laneId={lane.id}
+              color={color}
+              toX={toX}
+              drums={isDrumLane(lane)}
+              compact={compact}
+            />
+          )}
           <MarqueeBox box={marquee.box} />
         </div>
       </LaneContextMenu>

@@ -1,8 +1,10 @@
+import { isDrumLane } from "@/lib/midi-editor/controllers";
 import {
   AudioLinesIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   FolderIcon,
+  KeyboardMusicIcon,
   MoreHorizontalIcon,
   SlidersHorizontalIcon,
 } from "lucide-react";
@@ -17,6 +19,7 @@ import { LaneContextMenu } from "@/components/audio-lanes/lane-context-menu";
 import { LaneColorPopover } from "@/components/audio-lanes/lane-color-popover";
 import { useLaneToTab } from "@/components/audio-lanes/lane-to-tab-context";
 import { MarqueeBox, SelectionStatus } from "@/components/audio-lanes/selection-overlay";
+import { LiveTakeOverlay } from "@/components/midi/live-take-overlay";
 import { useMarquee } from "@/components/audio-lanes/use-marquee";
 import type { AudioLanesController } from "@/components/audio-lanes/use-audio-lanes";
 import { LevelMeter } from "@/components/audio/level-meter";
@@ -101,7 +104,11 @@ export function LaneRow({
     (x: number) => timelineMsAtBar(audio, grid, x / barWidth),
     [audio, grid, barWidth],
   );
-  const label = lane.folder ? `folder ${lane.name}` : `lane ${lane.name}`;
+  const label = lane.folder
+    ? `folder ${lane.name}`
+    : lane.kind === "midi"
+      ? `MIDI lane ${lane.name}`
+      : `lane ${lane.name}`;
   const childLanes = lane.folder ? audio.lanes.filter((l) => l.parent === lane.id) : [];
   const children = childLanes.length;
   // A folder is on while any lane in it is; an empty folder has nothing to show.
@@ -189,10 +196,19 @@ export function LaneRow({
                   lane.folder ? update({ collapsed: !lane.collapsed }) : onOpenEditor(lane.id)
                 }
                 aria-label={`Edit the ${label}`}
-                title={lane.folder ? `${children} lanes` : "Open the lane editor"}
+                title={
+                  lane.folder
+                    ? `${children} lanes`
+                    : lane.kind === "midi"
+                      ? "Open the MIDI editor"
+                      : "Open the lane editor"
+                }
                 className="min-w-0 truncate rounded text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
               >
                 {lane.folder && <FolderIcon className="mr-1 inline size-3.5" aria-hidden="true" />}
+                {lane.kind === "midi" && (
+                  <KeyboardMusicIcon className="mr-1 inline size-3.5" aria-hidden="true" />
+                )}
                 {lane.name}
               </button>
             )}
@@ -304,6 +320,7 @@ export function LaneRow({
                 key={clip.id}
                 clip={clip}
                 laneName={lane.name}
+                drums={isDrumLane(lane)}
                 color={color}
                 info={lanes.infos.get(clip.takes[clip.take]?.sourceId ?? "")}
                 missing={clip.takes.some((t) => lanes.missing.has(t.sourceId))}
@@ -327,6 +344,15 @@ export function LaneRow({
                 edits={lanes}
               />
             ))}
+          {lane.kind === "midi" && (
+            <LiveTakeOverlay
+              laneId={lane.id}
+              color={color}
+              toX={toX}
+              drums={isDrumLane(lane)}
+              compact
+            />
+          )}
           <span
             aria-hidden="true"
             data-testid="edit-cursor"
