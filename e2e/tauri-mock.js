@@ -961,6 +961,8 @@
         window.__midiPanics = (window.__midiPanics ?? 0) + 1;
         return null;
       // MIDI input: tests set `__midiDevices` and `__midiRecorded`, and read `__midiInjected`.
+      // A test simulates a take with `__midiStream`: the `midi://recorded` batches sent after
+      // `midi_record_start`, a few ms apart.
       case "midi_devices":
         return window.__midiDevices ?? [];
       case "midi_device_update": {
@@ -984,6 +986,16 @@
         }));
       case "midi_record_start":
         window.__midiRecording = true;
+        if (Array.isArray(window.__midiStream)) {
+          window.__midiStream.forEach((batch, i) => {
+            setTimeout(
+              () => {
+                if (window.__midiRecording) window.__emitTauriEvent("midi://recorded", batch);
+              },
+              20 * (i + 1),
+            );
+          });
+        }
         return null;
       case "midi_record_stop":
         window.__midiRecording = false;

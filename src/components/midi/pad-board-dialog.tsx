@@ -1,11 +1,21 @@
 import { FileAudioIcon, RadioIcon, RotateCcwIcon, Trash2Icon, Undo2Icon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { LabeledSlider } from "@/components/labeled-slider";
 import { ActivityLight } from "@/components/midi/midi-armed-bar";
 import { ChoiceGroup, MidiCard, MidiDialog } from "@/components/midi/midi-dialog";
 import { deviceLabel, useMidiDevices } from "@/components/midi/use-midi-devices";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { newPad } from "@/lib/audio-lanes/midi";
 import {
@@ -42,11 +52,21 @@ const DRUMS = [
     .map(Number)
     .filter((k) => !MAIN_KIT.includes(k)),
 ];
+/** How long the board waits after the last change before it writes the device (a slider drag). */
+const LIVE_WRITE_MS = 150;
 
 interface PadBoardEdit {
   device: MidiDeviceSettings | null;
   pads: PadSlot[];
 }
+
+/** A device the board changed: as it was when the board opened, and as it should be now. */
+interface TouchedDevice {
+  from: MidiDeviceSettings;
+  to: MidiDeviceSettings;
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
  * The pad board (ADR 0006): your pad controller's pads as a grid that mirrors it (pad 1 bottom
@@ -56,21 +76,28 @@ interface PadBoardEdit {
  * the pad of the note it sends: a drum of the kit or a sample of your own with its playback,
  * tune, level, pan, choke group and effect sends (saved with the song). The board never changes
  * a lane's instrument.
+ *
+ * Every change is heard at once: the device is written a moment after it (the router reads it
+ * for each note) and a pad bank's pads go on the lane (one undo step for the whole visit). Save
+ * keeps what is live; Close, Escape or a click outside ask first and put everything back.
  */
 export function PadBoardDialog({
   open,
   onOpenChange,
   lane,
-  onSave,
+  onPadsChange,
+  onDiscardPads,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** The MIDI lane the pads play (its pad bank or drums); null: only the device's pad map. */
   lane: AudioLane | null;
-  /** Saves a pad bank lane's pads and the sources their samples came from (one Undo step). */
-  onSave: (pads: PadSlot[], sources: AudioSource[]) => void;
+  /** Puts a pad bank lane's pads (and the sources of their samples) on the lane at once. */
+  onPadsChange: (pads: PadSlot[], sources: AudioSource[]) => void;
+  /** Takes the pad bank lane back to how it was when the board opened. */
+  onDiscardPads: () => void;
 }) {
-  const { devices, activity } = useMidiDevices(open);
+  const { devices, setDevices, activity } = useMidiDevices(open);
   const connected = devices.filter((d) => d.connected);
   const [deviceName, setDeviceName] = useState<string | null>(null);
   const device = devices.find((d) => d.name === deviceName) ?? connected[0] ?? null;
@@ -81,20 +108,33 @@ export function PadBoardDialog({
   const [selected, setSelected] = useState(0);
   const [learning, setLearning] = useState(false);
   const [seen, setSeen] = useState<number | null>(null);
-  // The pad map before "Reset", so the reset can be taken back before Save.
+  // The pad map before "Reset", so the reset can be taken back.
   const [resetFrom, setResetFrom] = useState<MidiDeviceSettings | null>(null);
+  const [touched, setTouched] = useState<Record<string, TouchedDevice>>({});
+  // A pad bank lane's pads before the first change (null: not changed).
+  const [padsFrom, setPadsFrom] = useState<PadSlot[] | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  // What was last written to each device (JSON), and the writes in order.
+  const written = useRef(new Map<string, string>());
+  const writes = useRef<Promise<unknown>>(Promise.resolve());
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const padLane = lane?.instrument?.type === "pads";
+  const lanePads = lane?.instrument?.type === "pads" ? lane.instrument.pads : [];
   const settings = edit?.device ?? device?.settings ?? null;
-  const pads = edit?.pads ?? (lane?.instrument?.type === "pads" ? lane.instrument.pads : []);
+  const pads = edit?.pads ?? lanePads;
   const count = settings?.padLayout === "grid8" ? 8 : 16;
   const view: PadBoardView = { settings, pads, count, bank, first, padLane };
   const cells = padCells(view);
   const cell = cells[selected] ?? cells[0]!;
+  const dirty =
+    Object.values(touched).some((t) => !same(t.from, t.to)) ||
+    (padsFrom !== null && !same(padsFrom, pads));
 
   if (activity && activity.at !== seen) {
     setSeen(activity.at);
-    const fromDevice = activity.kind === "note" && (!device || activity.device === device.name);
+    const fromDevice =
+      !confirming && activity.kind === "note" && (!device || activity.device === device.name);
     if (fromDevice && learning) {
       // A hit while learning: the selected pad is the one that sends this note.
       setLearning(false);
@@ -110,8 +150,43 @@ export function PadBoardDialog({
   }
 
   function update(next: Partial<PadBoardEdit>) {
-    setEdit({ device: settings, pads, ...next });
+    const merged: PadBoardEdit = { device: settings, pads, ...next };
+    setEdit(merged);
+    if (padLane && next.pads) setPadsFrom((p) => p ?? pads);
+    if (!device || !merged.device) return;
+    // A pad bank hears each pad's own note: no remap for the notes its pads use.
+    const to = padLane ? padBankDevice(merged.device, merged.pads) : merged.device;
+    const from = device.settings;
+    setTouched((t) => ({ ...t, [device.name]: { from: t[device.name]?.from ?? from, to } }));
   }
+
+  // ----- live: the device a moment after each change, the pad bank's pads at once -----------
+  const writeDevice = (next: MidiDeviceSettings, before: MidiDeviceSettings) => {
+    const json = JSON.stringify(next);
+    if (json === (written.current.get(next.name) ?? JSON.stringify(before))) return;
+    written.current.set(next.name, json);
+    writes.current = writes.current
+      .then(() => updateMidiDevice(next))
+      .then((list) => setDevices(list))
+      .catch((e: unknown) =>
+        toast.error("Couldn't change the pad map", { description: errorText(e) }),
+      );
+  };
+  const writeTouched = useEffectEvent(() => {
+    for (const t of Object.values(touched)) writeDevice(t.to, t.from);
+  });
+  const touchedKey = JSON.stringify(touched);
+  useEffect(() => {
+    if (touchedKey === "{}") return;
+    timer.current = setTimeout(writeTouched, LIVE_WRITE_MS);
+    return () => clearTimeout(timer.current);
+  }, [touchedKey]);
+  const editPads = edit?.pads;
+  const pushPads = useEffectEvent(() => {
+    if (padLane && editPads && editPads !== lanePads) onPadsChange(editPads, sources);
+  });
+  useEffect(() => pushPads(), [editPads, sources]);
+
   function learn(note: number) {
     if (!settings) return;
     const padNotes = withPadNote(settings.padNotes ?? [], cell.pad, note);
@@ -151,25 +226,38 @@ export function PadBoardDialog({
     update({ device: resetFrom });
     setResetFrom(null);
   };
-  const save = () => {
-    // A pad bank hears each pad's own note: no remap for the notes its pads use.
-    const next = settings && padLane ? padBankDevice(settings, pads) : (edit?.device ?? null);
-    if (next && JSON.stringify(next) !== JSON.stringify(device?.settings ?? null)) {
-      void updateMidiDevice(next).catch((e: unknown) =>
-        toast.error("Couldn't save the pad map", { description: errorText(e) }),
-      );
-    }
-    // Only a pad bank lane's pads are saved; the board never changes a lane's instrument.
-    if (lane && padLane && edit) onSave(edit.pads, sources);
-    close();
-  };
-  const close = () => {
+
+  const finish = () => {
+    clearTimeout(timer.current);
+    written.current = new Map();
     setEdit(null);
     setSources([]);
     setLearning(false);
     setResetFrom(null);
+    setTouched({});
+    setPadsFrom(null);
+    setConfirming(false);
     onOpenChange(false);
   };
+  /** Save: what is live stays (the last device change is written now). */
+  const save = () => {
+    clearTimeout(timer.current);
+    for (const t of Object.values(touched)) writeDevice(t.to, t.from);
+    finish();
+  };
+  /** Everything goes back to how it was when the board opened. */
+  const discard = () => {
+    clearTimeout(timer.current);
+    // Only a device that was written needs its settings back.
+    for (const t of Object.values(touched)) {
+      if (written.current.has(t.from.name)) writeDevice(t.from, t.from);
+    }
+    if (padsFrom !== null) onDiscardPads();
+    finish();
+  };
+  /** Close, Escape, the corner X or a click outside: asks first when something changed. */
+  const requestClose = () => (dirty ? setConfirming(true) : discard());
+
   const chooseSample = async () => {
     try {
       const path = await pickAudioFile();
@@ -198,9 +286,9 @@ export function PadBoardDialog({
   return (
     <MidiDialog
       open={open}
-      onOpenChange={(next) => (next ? onOpenChange(true) : close())}
+      onOpenChange={(next) => (next ? onOpenChange(true) : requestClose())}
       title="Pad board"
-      description="Hit a pad to find it on the board, then choose what it plays. Note repeat, velocity curves and pad modes are set on the controller itself."
+      description="Hit a pad to find it on the board, then choose what it plays: your next hit plays it. Save keeps your changes. Note repeat, velocity curves and pad modes are set on the controller itself."
       action="Save"
       testId="pad-board-dialog"
       onAction={save}
@@ -219,8 +307,9 @@ export function PadBoardDialog({
                 className="h-9 rounded-md border bg-card px-2 text-sm"
                 value={device?.name ?? ""}
                 onChange={(e) => {
+                  // The other controller's changes are live already: they stay until Save.
                   setDeviceName(e.target.value);
-                  setEdit(null);
+                  setEdit((x) => (x ? { device: null, pads: x.pads } : null));
                   setResetFrom(null);
                 }}
               >
@@ -288,10 +377,7 @@ export function PadBoardDialog({
         )}
         {resetFrom && (
           <div role="status" className="flex flex-wrap items-center gap-2 text-sm">
-            <span>
-              The pad map is cleared: every pad sends its default note and plays it. Save to keep
-              this.
-            </span>
+            <span>The pad map is cleared: every pad sends its default note and plays it.</span>
             <Button size="sm" variant="outline" onClick={undoReset}>
               <Undo2Icon data-icon="inline-start" />
               Undo the reset
@@ -370,6 +456,22 @@ export function PadBoardDialog({
           </label>
         )}
       </MidiCard>
+
+      <AlertDialog open={confirming} onOpenChange={(isOpen) => !isOpen && setConfirming(false)}>
+        <AlertDialogContent size="sm" data-testid="pad-board-discard">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Discard your pad changes?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Your pads go back to what they played when you opened the pad board.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep editing</AlertDialogCancel>
+            {/* The tinted destructive look is too faint on the popup (axe colour contrast). */}
+            <AlertDialogAction onClick={discard}>Discard changes</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </MidiDialog>
   );
 }

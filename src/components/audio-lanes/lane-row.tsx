@@ -19,6 +19,7 @@ import { LaneContextMenu } from "@/components/audio-lanes/lane-context-menu";
 import { LaneColorPopover } from "@/components/audio-lanes/lane-color-popover";
 import { useLaneToTab } from "@/components/audio-lanes/lane-to-tab-context";
 import { MarqueeBox, SelectionStatus } from "@/components/audio-lanes/selection-overlay";
+import { LiveTakeOverlay } from "@/components/midi/live-take-overlay";
 import { useMarquee } from "@/components/audio-lanes/use-marquee";
 import type { AudioLanesController } from "@/components/audio-lanes/use-audio-lanes";
 import { LevelMeter } from "@/components/audio/level-meter";
@@ -343,6 +344,15 @@ export function LaneRow({
                 edits={lanes}
               />
             ))}
+          {lane.kind === "midi" && (
+            <LiveTakeOverlay
+              laneId={lane.id}
+              color={color}
+              toX={toX}
+              drums={isDrumLane(lane)}
+              compact
+            />
+          )}
           <span
             aria-hidden="true"
             data-testid="edit-cursor"

@@ -25,6 +25,7 @@ import { LaneEditorDock, type LaneEditorActions } from "@/components/audio-lanes
 import { MidiArmedBar } from "@/components/midi/midi-armed-bar";
 import { MidiEditor } from "@/components/midi/midi-editor";
 import { PadBoardDialog } from "@/components/midi/pad-board-dialog";
+import { usePadBoardLane } from "@/components/midi/use-pad-board-lane";
 import { useMidiLaneInput } from "@/components/midi/use-midi-lane-input";
 import { useMidiRecord } from "@/components/midi/use-midi-record";
 import { writeMidiClipToTab } from "@/components/midi/write-to-tab";
@@ -2630,6 +2631,8 @@ export function ScoreWorkspace({
   const armedLane = lanes.audio.lanes.find((l) => l.id === laneRecord.armedId);
   const armedMidiLane = armedLane?.kind === "midi" ? armedLane : null;
   const [padBoardLaneId, setPadBoardLaneId] = useState<string | null | undefined>(undefined);
+  // The pad board's changes are heard at once; the whole visit is one undo step.
+  const padBoardLane = usePadBoardLane(lanes, padBoardLaneId ?? null);
   const midiInput = useMidiLaneInput({
     armedLaneId: armedMidiLane?.id ?? null,
     engineOn,
@@ -4165,22 +4168,14 @@ export function ScoreWorkspace({
         )}
         <PadBoardDialog
           open={padBoardLaneId !== undefined}
-          onOpenChange={(open) => !open && setPadBoardLaneId(undefined)}
-          lane={lanes.audio.lanes.find((l) => l.id === padBoardLaneId) ?? null}
-          onSave={(pads, sources) => {
-            const id = padBoardLaneId;
-            if (!id) return;
-            lanes.apply((a) =>
-              // Only a pad bank's pads change: a drum, kit or SoundFont lane keeps its sound.
-              a.lanes.find((l) => l.id === id)?.instrument?.type === "pads"
-                ? updateLane(
-                    sources.reduce((next, source) => addSource(next, source), a),
-                    id,
-                    { instrument: { type: "pads", pads } },
-                  )
-                : a,
-            );
+          onOpenChange={(open) => {
+            if (open) return;
+            padBoardLane.finish();
+            setPadBoardLaneId(undefined);
           }}
+          lane={lanes.audio.lanes.find((l) => l.id === padBoardLaneId) ?? null}
+          onPadsChange={padBoardLane.change}
+          onDiscardPads={padBoardLane.discard}
         />
         {armedLane && !armedMidiLane && recordAudio.phase.kind === "idle" && (
           <ArmedLaneBar

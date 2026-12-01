@@ -188,6 +188,8 @@ declare global {
     }[];
     __midiRecorded?: { ms: number; status: number; d1: number; d2: number }[];
     __midiRecording?: boolean;
+    /** `midi://recorded` batches the mock sends after `midi_record_start`. */
+    __midiStream?: { events: { ms: number; status: number; d1: number; d2: number }[] }[];
     __midiArmed?: string | null;
     __midiPanics?: number;
     __midiInjected?: number[][];

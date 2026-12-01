@@ -18,6 +18,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import type { AudioLanesController } from "@/components/audio-lanes/use-audio-lanes";
 import { ControllerLane } from "@/components/midi/controller-lane";
+import { LiveTakeNotes } from "@/components/midi/live-take-overlay";
 import { EventList } from "@/components/midi/event-list";
 import { InstrumentPicker } from "@/components/midi/instrument-picker";
 import { exportLaneMidi, importMidiOntoLane } from "@/components/midi/midi-files";
@@ -777,6 +778,7 @@ export function MidiEditor({
                   onAudition={audition}
                   onPointerTime={setPointer}
                 />
+                <LiveTakeNotes laneId={lane.id} view={editorView} color={color} />
                 <CursorLine x={xOf(editorView, lanes.editCursorMs)} />
                 {stepInput && <CursorLine x={xOf(editorView, clipStartMs + stepMs)} step />}
                 {playhead && (

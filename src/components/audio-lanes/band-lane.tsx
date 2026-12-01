@@ -9,6 +9,7 @@ import { LaneContextMenu } from "@/components/audio-lanes/lane-context-menu";
 import { LaneHeader } from "@/components/audio-lanes/lane-header";
 import { LaneResizeHandle } from "@/components/audio-lanes/lane-resize-handle";
 import { MarqueeBox } from "@/components/audio-lanes/selection-overlay";
+import { LiveTakeOverlay } from "@/components/midi/live-take-overlay";
 import type { AudioLanesController } from "@/components/audio-lanes/use-audio-lanes";
 import { useMarquee } from "@/components/audio-lanes/use-marquee";
 import type { BarBounds } from "@/lib/audio-lanes/bar-bounds";
@@ -212,6 +213,15 @@ export function BandLane({
               />
             );
           })}
+          {lane.kind === "midi" && (
+            <LiveTakeOverlay
+              laneId={lane.id}
+              color={color}
+              toX={toX}
+              drums={isDrumLane(lane)}
+              compact={compact}
+            />
+          )}
           <MarqueeBox box={marquee.box} />
         </div>
       </LaneContextMenu>

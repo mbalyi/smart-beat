@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 
 import { activeMidiTake } from "@/lib/audio-lanes/midi";
-import type { AudioClip } from "@/lib/tauri";
+import type { AudioClip, MidiNote } from "@/lib/tauri";
 
 /** Notes drawn at most (a dense clip still draws quickly). */
 const MAX_DRAWN = 4_000;
@@ -20,17 +20,39 @@ export function MidiClipPreview({
   drums?: boolean;
 }) {
   const take = activeMidiTake(clip);
+  return (
+    <MidiNotesPreview notes={take.notes} lengthMs={clip.lengthMs} color={color} drums={drums} />
+  );
+}
+
+/**
+ * Notes (ms from the start of what they are drawn in, `lengthMs` long) as a small piano roll:
+ * a finished clip, or the take being recorded.
+ */
+export function MidiNotesPreview({
+  notes: all,
+  lengthMs,
+  color,
+  drums = false,
+  testId = "midi-clip-preview",
+}: {
+  notes: readonly MidiNote[];
+  lengthMs: number;
+  color: string;
+  drums?: boolean;
+  testId?: string;
+}) {
   const shapes = useMemo(() => {
-    const notes = take.notes.slice(0, MAX_DRAWN);
-    if (notes.length === 0 || clip.lengthMs <= 0) return null;
+    const notes = all.slice(0, MAX_DRAWN);
+    if (notes.length === 0 || lengthMs <= 0) return null;
     const low = Math.min(...notes.map((n) => n.pitch));
     const high = Math.max(...notes.map((n) => n.pitch));
     const rows = Math.max(12, high - low + 1);
     const rowHeight = 100 / rows;
     return notes.map((n) => {
-      const x = (n.startMs / clip.lengthMs) * 1000;
+      const x = (n.startMs / lengthMs) * 1000;
       const y = (high - n.pitch) * rowHeight + (rows - (high - low + 1)) * rowHeight * 0.5;
-      const w = drums ? 6 : Math.max(3, (n.lenMs / clip.lengthMs) * 1000);
+      const w = drums ? 6 : Math.max(3, (n.lenMs / lengthMs) * 1000);
       return {
         id: n.id,
         x,
@@ -40,12 +62,12 @@ export function MidiClipPreview({
         o: 0.45 + (n.vel / 127) * 0.55,
       };
     });
-  }, [take, clip.lengthMs, drums]);
+  }, [all, lengthMs, drums]);
   if (!shapes) return null;
   return (
     <svg
       aria-hidden="true"
-      data-testid="midi-clip-preview"
+      data-testid={testId}
       viewBox="0 0 1000 100"
       preserveAspectRatio="none"
       className="pointer-events-none absolute inset-x-0 top-3 bottom-0.5 h-[calc(100%-0.875rem)] w-full"

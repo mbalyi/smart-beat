@@ -2815,6 +2815,12 @@ export interface MidiControlEvent {
   relative: boolean;
 }
 
+/** Mirrors `RecordedBatch`: the notes recorded since the last `midi://recorded` event, in
+ * order, each sent once, with the same values `midiRecordStop` returns. */
+export interface MidiRecordedBatch {
+  events: { ms: number; status: number; d1: number; d2: number }[];
+}
+
 export type PadPreset = "thru" | "gmKit" | "chromatic";
 
 export const listMidiDevices = () => call<MidiDevice[]>("midi_devices");
@@ -2835,7 +2841,7 @@ export const midiInject = (messages: MidiMessage[]) => call<void>("midi_inject",
 
 /** Subscribes to MIDI events. Resolves to an unsubscribe function. */
 export async function onMidiEvent<T>(
-  name: "midi://devices" | "midi://activity" | "midi://control",
+  name: "midi://devices" | "midi://activity" | "midi://control" | "midi://recorded",
   handler: (payload: T) => void,
 ): Promise<UnlistenFn> {
   if (!isTauri()) return () => {};

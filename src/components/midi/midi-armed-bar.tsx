@@ -86,7 +86,7 @@ export function MidiArmedBar({
         {recording && (
           <span
             data-testid="midi-take-hits"
-            className="rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive tabular-nums"
+            className="rounded-full border border-destructive/70 bg-background px-2 py-0.5 text-xs font-medium text-foreground tabular-nums"
           >
             {hits === 1 ? "1 note" : `${hits} notes`}
           </span>
