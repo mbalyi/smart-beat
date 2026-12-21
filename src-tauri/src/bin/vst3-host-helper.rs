@@ -1014,17 +1014,28 @@ mod macos {
                 };
                 let response = match req.command {
                     HostCommand::CreateGui => {
-                        let opened = if is_clap(plugin) {
-                            open_clap_editor_window(mtm, &app)
-                        } else {
-                            open_editor_window(plugin, mtm, &app)
-                        };
-                        match opened {
-                            Ok((w, width, height)) => {
-                                window = Some(w);
-                                HostResponse::GuiCreated { width, height }
+                        if let Some(w) = window.as_ref() {
+                            let size = w.contentRectForFrameRect(w.frame()).size;
+                            w.deminiaturize(None);
+                            w.makeKeyAndOrderFront(None);
+                            app.activate();
+                            HostResponse::GuiCreated {
+                                width: size.width.round() as i32,
+                                height: size.height.round() as i32,
                             }
-                            Err(e) => HostResponse::Error { message: e },
+                        } else {
+                            let opened = if is_clap(plugin) {
+                                open_clap_editor_window(mtm, &app)
+                            } else {
+                                open_editor_window(plugin, mtm, &app)
+                            };
+                            match opened {
+                                Ok((w, width, height)) => {
+                                    window = Some(w);
+                                    HostResponse::GuiCreated { width, height }
+                                }
+                                Err(e) => HostResponse::Error { message: e },
+                            }
                         }
                     }
                     HostCommand::CloseGui => {

@@ -769,6 +769,11 @@ impl PluginWorker {
         Ok(state)
     }
 
+    /// Last state applied to or saved from this worker.
+    pub fn last_state(&self) -> Vec<u8> {
+        self.state.lock().unwrap().clone()
+    }
+
     pub fn open_editor(&self) -> Result<(i32, i32), String> {
         Self::flatten(self.ctrl(CtrlCmd::OpenEditor))
     }
@@ -836,6 +841,19 @@ impl PluginPool {
         spec: &PluginSpec,
         sample_rate: f32,
     ) -> Result<Arc<PluginWorker>, String> {
+        self.load_with_state(instance, spec, None, sample_rate)
+    }
+
+    /// Like [`PluginPool::load`], but initializes the worker with `live_state`
+    /// when provided (e.g. preserving unsaved editor tweaks across a chain
+    /// rebuild) while recording `spec` as the slot's declared preset.
+    pub fn load_with_state(
+        &self,
+        instance: Option<PluginInstance>,
+        spec: &PluginSpec,
+        live_state: Option<Vec<u8>>,
+        sample_rate: f32,
+    ) -> Result<Arc<PluginWorker>, String> {
         if !self.enabled() {
             return Err("Third-party plugins are switched off. Switch them on to use this block — your own plugins run as third-party code.".into());
         }
@@ -845,7 +863,15 @@ impl PluginPool {
                 friendly(&spec.path)
             ));
         }
-        let worker = self.spawn(spec, sample_rate)?;
+        let spawn_spec = match live_state {
+            Some(state) => PluginSpec {
+                format: spec.format,
+                path: spec.path.clone(),
+                state,
+            },
+            None => spec.clone(),
+        };
+        let worker = self.spawn(&spawn_spec, sample_rate)?;
         {
             let mut workers = self.all_workers.lock().unwrap();
             workers.retain(|worker| worker.strong_count() > 0);
@@ -857,6 +883,26 @@ impl PluginPool {
             workers.insert(instance, (spec.clone(), Arc::downgrade(&worker)));
         }
         Ok(worker)
+    }
+
+    /// Snapshots all currently-alive workers belonging to `(track, sound)` so a
+    /// chain rebuild can carry over unsaved editor tweaks.
+    pub fn chain_workers(
+        &self,
+        track: Option<PluginTarget>,
+        sound: usize,
+    ) -> Vec<(usize, PluginSpec, Arc<PluginWorker>)> {
+        let mut workers = self.workers.lock().unwrap();
+        workers.retain(|_, (_, worker)| worker.strong_count() > 0);
+        let mut list: Vec<_> = workers
+            .iter()
+            .filter(|(inst, _)| inst.track == track && inst.sound == sound)
+            .filter_map(|(inst, (spec, weak))| {
+                weak.upgrade().map(|w| (inst.index, spec.clone(), w))
+            })
+            .collect();
+        list.sort_by_key(|(index, _, _)| *index);
+        list
     }
 
     /// Includes unaddressed blocks (such as export/master chains), which are

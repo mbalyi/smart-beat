@@ -799,3 +799,85 @@ fn an_identical_chain_update_retries_a_rejected_preset() {
         &pool.find(address(0, 0, 0), &spec(0.75, 4)).unwrap()
     ));
 }
+
+#[test]
+fn rebuilding_a_chain_preserves_unsaved_live_plugin_state() {
+    use base64::Engine as _;
+    use smart_beat_lib::audio::dsp::delay::DelayParams;
+
+    let pool = pool().for_offline();
+    let base = spec(1.0, 0);
+    let plugin_slot = |state: String| EffectSlot {
+        enabled: true,
+        effect: EffectConfig::Plugin {
+            format: base.format,
+            path: base.path.clone(),
+            name: "Unsaved tweak".into(),
+            state,
+        },
+    };
+    let delay = EffectSlot {
+        enabled: true,
+        effect: EffectConfig::Delay(DelayParams::default()),
+    };
+
+    // Start with the plugin alone at slot 0 with an empty saved state.
+    let first = Chain::build_for(
+        &[plugin_slot(String::new())],
+        MAX_TRACK_EFFECTS,
+        48_000.0,
+        64,
+        &NoAssets,
+        &pool,
+        Some((Some(PluginTarget::Track(0)), 0)),
+    );
+    assert!(first.problems.is_empty());
+    let worker0 = pool.find(address(0, 0, 0), &base).unwrap();
+    worker0.save_state().unwrap();
+
+    // Simulate tweaking parameters inside the plugin's editor without saving to the slot.
+    worker0.queue_state(spec(0.25, 0).state).unwrap();
+    worker0.save_state().unwrap();
+    assert_eq!(processed(&worker0, 1.0), 0.25);
+
+    // Insert another effect before it (moving the plugin to slot 1, still with empty slot state).
+    let rebuilt = Chain::build_for(
+        &[delay.clone(), plugin_slot(String::new())],
+        MAX_TRACK_EFFECTS,
+        48_000.0,
+        64,
+        &NoAssets,
+        &pool,
+        Some((Some(PluginTarget::Track(0)), 0)),
+    );
+    drop(first);
+    assert!(rebuilt.problems.is_empty());
+    let worker1 = pool.find(address(0, 0, 1), &base).unwrap();
+    worker1.save_state().unwrap();
+    assert_eq!(
+        processed(&worker1, 1.0),
+        0.25,
+        "rebuilding the chain must keep live plugin tweaks"
+    );
+
+    // An explicit preset change on the slot still overrides the live state.
+    let explicit = base64::engine::general_purpose::STANDARD.encode(spec(0.5, 0).state);
+    let with_preset = Chain::build_for(
+        &[delay, plugin_slot(explicit)],
+        MAX_TRACK_EFFECTS,
+        48_000.0,
+        64,
+        &NoAssets,
+        &pool,
+        Some((Some(PluginTarget::Track(0)), 0)),
+    );
+    drop(rebuilt);
+    assert!(with_preset.problems.is_empty());
+    let worker2 = pool.find(address(0, 0, 1), &base).unwrap();
+    worker2.save_state().unwrap();
+    assert_eq!(
+        processed(&worker2, 1.0),
+        0.5,
+        "an explicit preset change must still apply"
+    );
+}
