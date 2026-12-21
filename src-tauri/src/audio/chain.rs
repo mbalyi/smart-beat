@@ -457,6 +457,31 @@ pub(crate) fn decode_plugin_state(state: &str) -> Result<Vec<u8>, String> {
 /// Longest base64 text the state cap can produce, rounded up for padding.
 const MAX_STATE_BASE64: usize = super::plugin::MAX_STATE_BYTES / 3 * 4 + 8;
 
+/// Claims a previously running live worker for `spec` from the same chain so
+/// rebuilding the chain (adding, reordering, or toggling other effects) keeps
+/// unsaved tweaks made in the plugin's editor. Returns `None` when the slot's
+/// saved preset was explicitly changed (for example by undo or loading a
+/// preset), so the new preset takes effect.
+fn take_matching_worker(
+    previous: &mut Vec<(usize, PluginSpec, Arc<super::plugin::PluginWorker>)>,
+    index: usize,
+    spec: &PluginSpec,
+) -> Option<Arc<super::plugin::PluginWorker>> {
+    let matches = |entry: &(usize, PluginSpec, Arc<super::plugin::PluginWorker>)| {
+        let (_, loaded, worker) = entry;
+        worker.alive()
+            && !worker.loading()
+            && loaded.format == spec.format
+            && loaded.path == spec.path
+            && (loaded.state == spec.state || worker.last_state() == spec.state)
+    };
+    let pos = previous
+        .iter()
+        .position(|entry| entry.0 == index && matches(entry))
+        .or_else(|| previous.iter().position(matches))?;
+    Some(previous.remove(pos).2)
+}
+
 /// Why a block does not run (shown next to it in the UI).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -565,6 +590,9 @@ impl Chain {
         let mut layout = Vec::new();
         let mut slot_indexes = Vec::new();
         let mut problems = Vec::new();
+        let mut previous = address
+            .map(|(track, sound)| plugins.chain_workers(track, sound))
+            .unwrap_or_default();
         for (index, slot) in slots.iter().take(limit).enumerate() {
             if !slot.enabled {
                 continue;
@@ -613,13 +641,17 @@ impl Chain {
                             path: path.clone(),
                             state,
                         };
-                        match plugins.load(
+                        let live_state = take_matching_worker(&mut previous, index, &spec)
+                            .and_then(|worker| worker.save_state().ok())
+                            .filter(|bytes| !bytes.is_empty());
+                        match plugins.load_with_state(
                             address.map(|(track, sound)| super::plugin::PluginInstance {
                                 track,
                                 sound,
                                 index,
                             }),
                             &spec,
+                            live_state,
                             sample_rate,
                         ) {
                             Ok(worker) => Ok(Box::new(PluginEffect {
