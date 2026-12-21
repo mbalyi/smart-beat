@@ -82,7 +82,7 @@ pub fn match_device(wanted: &str, names: &[String]) -> Option<usize> {
         })
 }
 
-fn device_name(device: &cpal::Device) -> String {
+pub(crate) fn device_name(device: &cpal::Device) -> String {
     device
         .description()
         .map(|d| d.name().to_string())
@@ -139,8 +139,13 @@ type Opened = (String, u16, u32);
 
 impl Input {
     /// Opens the input called `name` (None: the system's default) and listens
-    /// to one channel of it (0-based; None: all of them mixed).
-    pub fn open(name: Option<&str>, channel: Option<u16>) -> Result<Self, String> {
+    /// to one channel of it (0-based; None: all of them mixed). `buffer_frames`
+    /// overrides the default low-latency buffer size when the device allows it.
+    pub fn open(
+        name: Option<&str>,
+        channel: Option<u16>,
+        buffer_frames: Option<u32>,
+    ) -> Result<Self, String> {
         let name = name.map(str::to_string);
         let ring = Arc::new(Ring::new(RING_CAPACITY));
         let shared = Arc::new(InputShared::default());
@@ -150,7 +155,13 @@ impl Input {
         let thread = std::thread::Builder::new()
             .name("smart-beat-input".into())
             .spawn(move || {
-                let built = build_stream(name.as_deref(), channel, thread_ring, thread_shared);
+                let built = build_stream(
+                    name.as_deref(),
+                    channel,
+                    buffer_frames,
+                    thread_ring,
+                    thread_shared,
+                );
                 let stream = match built {
                     Ok((stream, opened)) => {
                         if let Err(e) = stream.play() {
@@ -205,9 +216,22 @@ impl Drop for Input {
     }
 }
 
+fn preferred_buffer_size(
+    supported: cpal::SupportedBufferSize,
+    buffer_frames: Option<u32>,
+) -> cpal::BufferSize {
+    let target = buffer_frames.unwrap_or(LOW_LATENCY_FRAMES);
+    let frames = match supported {
+        cpal::SupportedBufferSize::Range { min, max } => target.clamp(min, max),
+        cpal::SupportedBufferSize::Unknown => target,
+    };
+    cpal::BufferSize::Fixed(frames)
+}
+
 fn build_stream(
     name: Option<&str>,
     channel: Option<u16>,
+    buffer_frames: Option<u32>,
     ring: Arc<Ring>,
     shared: Arc<InputShared>,
 ) -> Result<(cpal::Stream, Opened), String> {
@@ -216,21 +240,10 @@ fn build_stream(
         .default_input_config()
         .map_err(|e| format!("The input cannot be used: {e}"))?;
     let format = supported.sample_format();
-    let small = matches!(
-        supported.buffer_size(),
-        cpal::SupportedBufferSize::Range { min, max }
-            if (*min..=*max).contains(&LOW_LATENCY_FRAMES)
-    );
+    let requested = preferred_buffer_size(*supported.buffer_size(), buffer_frames);
     let mut config: cpal::StreamConfig = supported.into();
     let opened = (device_name(&device), config.channels, config.sample_rate);
-    let attempts = if small {
-        vec![
-            cpal::BufferSize::Fixed(LOW_LATENCY_FRAMES),
-            cpal::BufferSize::Default,
-        ]
-    } else {
-        vec![cpal::BufferSize::Default]
-    };
+    let attempts = [requested, cpal::BufferSize::Default];
     let mut last_error = String::new();
     for buffer_size in attempts {
         config.buffer_size = buffer_size;
@@ -361,5 +374,29 @@ mod tests {
         let floats = [0.25f32, -0.5];
         assert_eq!(pick_channel(&floats, 1, None, &mut out), 2);
         assert_eq!(&out[..2], &[0.25, -0.5]);
+    }
+
+    #[test]
+    fn input_buffer_clamps_to_device_limits() {
+        use cpal::{BufferSize::Fixed, SupportedBufferSize::*};
+        assert_eq!(
+            preferred_buffer_size(Range { min: 32, max: 2048 }, None),
+            Fixed(LOW_LATENCY_FRAMES)
+        );
+        assert_eq!(
+            preferred_buffer_size(Range { min: 32, max: 2048 }, Some(64)),
+            Fixed(64)
+        );
+        assert_eq!(
+            preferred_buffer_size(
+                Range {
+                    min: 256,
+                    max: 2048
+                },
+                Some(64)
+            ),
+            Fixed(256)
+        );
+        assert_eq!(preferred_buffer_size(Unknown, Some(64)), Fixed(64));
     }
 }

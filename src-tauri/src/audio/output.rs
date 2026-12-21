@@ -15,6 +15,7 @@ use std::time::Duration;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
 use super::engine::Engine;
+use super::input::{device_name, match_device};
 
 /// Interleaved scratch size (frames) used when the device asks for more.
 const MAX_FRAMES: usize = 8_192;
@@ -44,6 +45,10 @@ pub struct Published {
 pub struct Output {
     pub sample_rate: u32,
     pub channels: u16,
+    /// The chosen output device name (None: the system's default).
+    pub device: Option<String>,
+    /// Explicit buffer size override in frames (None: automatic).
+    pub buffer_frames: Option<u32>,
     /// Runs with the small buffer of [`LOW_LATENCY_FRAMES`] (asked for; the
     /// device may not allow it).
     pub low_latency: bool,
@@ -52,26 +57,75 @@ pub struct Output {
     thread: Option<JoinHandle<()>>,
 }
 
-/// The default device's sample rate (to build the engine before opening it).
-pub fn default_sample_rate() -> Result<u32, String> {
+/// Lists the system's audio output devices by name (unique, in host order).
+pub fn list_output_devices() -> Result<Vec<String>, String> {
     let host = cpal::default_host();
-    let device = host
-        .default_output_device()
-        .ok_or("No audio output device was found")?;
+    let devices = host
+        .output_devices()
+        .map_err(|e| format!("The audio outputs cannot be listed: {e}"))?;
+    let mut names = Vec::new();
+    for device in devices {
+        let name = device_name(&device);
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    Ok(names)
+}
+
+/// The output called `name` (None: the system's default output).
+fn find_device(name: Option<&str>) -> Result<cpal::Device, String> {
+    let host = cpal::default_host();
+    let Some(name) = name else {
+        return host
+            .default_output_device()
+            .ok_or_else(|| "No audio output device was found".to_string());
+    };
+    let devices: Vec<cpal::Device> = host
+        .output_devices()
+        .map_err(|e| format!("The audio outputs cannot be listed: {e}"))?
+        .collect();
+    let names: Vec<String> = devices.iter().map(device_name).collect();
+    match_device(name, &names)
+        .map(|i| devices[i].clone())
+        .ok_or_else(|| format!("“{name}” is not connected."))
+}
+
+/// The chosen output device's sample rate (None: the system's default).
+pub fn device_sample_rate(name: Option<&str>) -> Result<u32, String> {
+    let device = find_device(name)?;
     let config = device.default_output_config().map_err(|e| e.to_string())?;
     Ok(config.sample_rate())
 }
 
+/// The default device's sample rate (to build the engine before opening it).
+pub fn default_sample_rate() -> Result<u32, String> {
+    device_sample_rate(None)
+}
+
 impl Output {
-    /// Opens the default output. `low_latency` asks for a small buffer (for
-    /// the monitor track) when the device reports one in its range.
-    pub fn open(engine: Arc<Mutex<Engine>>, low_latency: bool) -> Result<Self, String> {
+    /// Opens the chosen output (None: the system's default). `buffer_frames`
+    /// overrides the automatic buffer size (`low_latency` asks for a small
+    /// buffer for the monitor track when automatic).
+    pub fn open(
+        engine: Arc<Mutex<Engine>>,
+        device: Option<&str>,
+        buffer_frames: Option<u32>,
+        low_latency: bool,
+    ) -> Result<Self, String> {
+        let device_name_owned = device.map(str::to_string);
+        let thread_device = device_name_owned.clone();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(u32, u16, Arc<Published>), String>>();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         let thread = std::thread::Builder::new()
             .name("smart-beat-audio".into())
             .spawn(move || {
-                let stream = match build_stream(engine, low_latency) {
+                let stream = match build_stream(
+                    engine,
+                    thread_device.as_deref(),
+                    buffer_frames,
+                    low_latency,
+                ) {
                     Ok((stream, rate, channels, published)) => {
                         if let Err(e) = stream.play() {
                             let _ = ready_tx.send(Err(e.to_string()));
@@ -97,6 +151,8 @@ impl Output {
         Ok(Self {
             sample_rate,
             channels,
+            device: device_name_owned,
+            buffer_frames,
             low_latency,
             published,
             stop: stop_tx,
@@ -133,11 +189,13 @@ fn publish(
 
 type Built = (cpal::Stream, u32, u16, Arc<Published>);
 
-fn build_stream(engine: Arc<Mutex<Engine>>, low_latency: bool) -> Result<Built, String> {
-    let host = cpal::default_host();
-    let device = host
-        .default_output_device()
-        .ok_or("No audio output device was found")?;
+fn build_stream(
+    engine: Arc<Mutex<Engine>>,
+    device_name: Option<&str>,
+    buffer_frames: Option<u32>,
+    low_latency: bool,
+) -> Result<Built, String> {
+    let device = find_device(device_name)?;
     let supported = device.default_output_config().map_err(|e| e.to_string())?;
     if supported.sample_format() != cpal::SampleFormat::F32 {
         return Err(format!(
@@ -145,7 +203,7 @@ fn build_stream(engine: Arc<Mutex<Engine>>, low_latency: bool) -> Result<Built, 
             supported.sample_format()
         ));
     }
-    let requested = preferred_buffer_size(*supported.buffer_size(), low_latency);
+    let requested = preferred_buffer_size(*supported.buffer_size(), buffer_frames, low_latency);
     let mut config: cpal::StreamConfig = supported.into();
     let rate = config.sample_rate;
     let channels = config.channels.max(1);
@@ -165,13 +223,14 @@ fn build_stream(engine: Arc<Mutex<Engine>>, low_latency: bool) -> Result<Built, 
 
 fn preferred_buffer_size(
     supported: cpal::SupportedBufferSize,
+    buffer_frames: Option<u32>,
     low_latency: bool,
 ) -> cpal::BufferSize {
-    let target = if low_latency {
+    let target = buffer_frames.unwrap_or(if low_latency {
         LOW_LATENCY_FRAMES
     } else {
         TARGET_BUFFER_FRAMES
-    };
+    });
     let frames = match supported {
         cpal::SupportedBufferSize::Range { min, max } => target.clamp(min, max),
         cpal::SupportedBufferSize::Unknown => target,
@@ -256,7 +315,7 @@ mod tests {
     fn low_latency_buffer_respects_device_limits() {
         use cpal::{BufferSize::Fixed, SupportedBufferSize::*};
         assert_eq!(
-            preferred_buffer_size(Range { min: 32, max: 2048 }, false),
+            preferred_buffer_size(Range { min: 32, max: 2048 }, None, false),
             Fixed(256)
         );
         assert_eq!(
@@ -265,22 +324,23 @@ mod tests {
                     min: 512,
                     max: 2048
                 },
+                None,
                 false
             ),
             Fixed(512)
         );
         assert_eq!(
-            preferred_buffer_size(Range { min: 32, max: 128 }, false),
+            preferred_buffer_size(Range { min: 32, max: 128 }, None, false),
             Fixed(128)
         );
-        assert_eq!(preferred_buffer_size(Unknown, false), Fixed(256));
+        assert_eq!(preferred_buffer_size(Unknown, None, false), Fixed(256));
     }
 
     #[test]
     fn monitoring_requests_a_smaller_buffer_with_the_same_device_limits() {
         use cpal::{BufferSize::Fixed, SupportedBufferSize::*};
         assert_eq!(
-            preferred_buffer_size(Range { min: 32, max: 2048 }, true),
+            preferred_buffer_size(Range { min: 32, max: 2048 }, None, true),
             Fixed(128)
         );
         assert_eq!(
@@ -289,15 +349,40 @@ mod tests {
                     min: 256,
                     max: 2048
                 },
+                None,
                 true
             ),
             Fixed(256)
         );
         assert_eq!(
-            preferred_buffer_size(Range { min: 32, max: 64 }, true),
+            preferred_buffer_size(Range { min: 32, max: 64 }, None, true),
             Fixed(64)
         );
-        assert_eq!(preferred_buffer_size(Unknown, true), Fixed(128));
+        assert_eq!(preferred_buffer_size(Unknown, None, true), Fixed(128));
+    }
+
+    #[test]
+    fn explicit_buffer_override_is_clamped_to_device_limits() {
+        use cpal::{BufferSize::Fixed, SupportedBufferSize::*};
+        assert_eq!(
+            preferred_buffer_size(Range { min: 32, max: 2048 }, Some(64), false),
+            Fixed(64)
+        );
+        assert_eq!(
+            preferred_buffer_size(Range { min: 32, max: 2048 }, Some(512), true),
+            Fixed(512)
+        );
+        assert_eq!(
+            preferred_buffer_size(
+                Range {
+                    min: 128,
+                    max: 2048
+                },
+                Some(64),
+                true
+            ),
+            Fixed(128)
+        );
     }
 
     #[test]

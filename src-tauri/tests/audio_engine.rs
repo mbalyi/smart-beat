@@ -1277,3 +1277,64 @@ fn a_sample_at_another_rate_is_refused_and_a_new_one_replaces_the_old() {
         "the shorter one replaced it"
     );
 }
+
+#[test]
+fn monitor_chain_latency_sums_monitor_and_master_chains() {
+    use smart_beat_lib::audio::chain::{
+        AssetSource, Chain, EffectConfig, EffectSlot, MAX_MASTER_EFFECTS, MAX_TRACK_EFFECTS,
+    };
+    use smart_beat_lib::audio::dsp::convolver::{IrSpectrum, PARTITION};
+    use smart_beat_lib::audio::dsp::limiter::LimiterParams;
+    use smart_beat_lib::audio::engine::BLOCK;
+    use smart_beat_lib::audio::monitor::Monitor;
+    use smart_beat_lib::audio::plugin::PluginPool;
+
+    struct OneIr(Arc<IrSpectrum>);
+    impl AssetSource for OneIr {
+        fn impulse_response(&self, _id: &str) -> Option<Arc<IrSpectrum>> {
+            Some(self.0.clone())
+        }
+        fn amp_model(&self, _id: &str) -> Option<Arc<nam_rs::NamModel>> {
+            None
+        }
+    }
+
+    let mut engine = Engine::new(sonivox(), RATE);
+    assert_eq!(engine.monitor_chain_latency_samples(), 0);
+
+    let assets = OneIr(Arc::new(IrSpectrum::new(&[1.0])));
+    let plugins = PluginPool::default();
+    let cab = EffectSlot {
+        enabled: true,
+        effect: EffectConfig::Cab {
+            ir: "test-ir".into(),
+        },
+    };
+    let monitor_chain = Chain::build(&[cab], MAX_TRACK_EFFECTS, RATE, BLOCK, &assets, &plugins);
+    assert_eq!(monitor_chain.latency_samples(), PARTITION as u32);
+    engine.set_monitor(Some(Monitor::new(monitor_chain, RATE, BLOCK)));
+    assert_eq!(engine.monitor_chain_latency_samples(), PARTITION as u32);
+
+    let limiter = EffectSlot {
+        enabled: true,
+        effect: EffectConfig::Limiter(LimiterParams {
+            lookahead_ms: 2.0,
+            ..LimiterParams::default()
+        }),
+    };
+    let master_chain = Chain::build(
+        &[limiter],
+        MAX_MASTER_EFFECTS,
+        RATE,
+        BLOCK,
+        &assets,
+        &plugins,
+    );
+    let master_latency = master_chain.latency_samples();
+    assert!(master_latency > 0);
+    engine.set_master_chain(master_chain);
+    assert_eq!(
+        engine.monitor_chain_latency_samples(),
+        PARTITION as u32 + master_latency
+    );
+}

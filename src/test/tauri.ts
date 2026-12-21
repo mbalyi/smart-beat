@@ -560,6 +560,24 @@ export function mockTauri(overrides: Record<string, CommandHandler> = {}): IpcCa
           return null;
         case "audio_input_channels":
           return 2;
+        case "audio_output_devices":
+          return ["MacBook Pro Speakers", "Volt 1"];
+        case "audio_set_device_config":
+          return {
+            running: false,
+            sampleRate: 48000,
+            positionMs: 0,
+            durationMs: 0,
+            playing: false,
+            latencyMs: 5,
+            clockFrames: 0,
+            dropouts: 0,
+            faults: 0,
+            loadPercent: 1,
+            loops: 0,
+            meters: { tracks: [], master: 0 },
+            monitor: null,
+          };
         // Opening a file for the lanes only decodes it: no engine is involved (a 4 s file whose
         // content id follows its name).
         case "audio_load_source": {

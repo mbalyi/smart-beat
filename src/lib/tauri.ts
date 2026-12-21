@@ -1415,6 +1415,18 @@ export const setEngineMonitorChain = (slots: EffectSlot[]) =>
 export const engineInputChannels = (device: string | null) =>
   call<number>("audio_input_channels", { device });
 
+/** The system's audio output devices by name (desktop app only). */
+export const listEngineOutputDevices = () => call<string[]>("audio_output_devices");
+
+/**
+ * Chooses the native engine's output device (null: system default) and I/O buffer size in frames
+ * (null: automatic). Reopens the running streams immediately when the engine is active.
+ */
+export const setEngineDeviceConfig = (config: {
+  outputDevice: string | null;
+  bufferFrames: number | null;
+}) => call<EngineStatus>("audio_set_device_config", config);
+
 /** Native Open dialog for an audio track recording. */
 export async function pickAudioFile(): Promise<string | null> {
   if (!isTauri()) throw new NotInDesktopAppError();

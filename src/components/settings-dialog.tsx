@@ -1,4 +1,4 @@
-import { CloudIcon, MicIcon, ShieldCheckIcon, type LucideIcon } from "lucide-react";
+import { CloudIcon, MicIcon, ShieldCheckIcon, Volume2Icon, type LucideIcon } from "lucide-react";
 import { useId, useRef, useState, type ReactNode } from "react";
 
 import settingsTitle from "@/assets/settings/settings-title.webp";
@@ -7,6 +7,7 @@ import { AsyncContent } from "@/components/async-content";
 import { DIALOG_NEON, DialogArt, DialogLogo } from "@/components/ai/dialog-art";
 import { CloudAccounts } from "@/components/cloud-accounts";
 import { AudioInputSetting } from "@/components/audio-input-setting";
+import { AudioOutputSetting } from "@/components/audio-output-setting";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -153,7 +154,7 @@ function CrashReportSetting({ initial }: { initial: CrashReportSettings | null }
   );
 }
 
-export type SettingsSection = "audio" | "cloud" | "privacy";
+export type SettingsSection = "audio" | "audio-output" | "cloud" | "privacy";
 
 /** The frame of the dialog: the neon ring and a height that never jumps between sections. */
 const SETTINGS_FRAME = `${DIALOG_NEON} h-[min(46rem,calc(100dvh-2rem))] sm:max-w-3xl`;
@@ -210,6 +211,17 @@ export function SettingsDialog({
                 >
                   <AudioInputSetting />
                 </SettingsCard>
+                {desktop && (
+                  <SettingsCard
+                    id="audio-output"
+                    title="Audio output"
+                    icon={Volume2Icon}
+                    register={register}
+                    testId="settings-audio-output"
+                  >
+                    <AudioOutputSetting />
+                  </SettingsCard>
+                )}
                 {desktop && (
                   <SettingsCard
                     id="cloud"

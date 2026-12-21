@@ -1036,6 +1036,15 @@ impl Engine {
         self.monitor.as_mut()
     }
 
+    /// Processing latency added by the monitor track's chain plus the master bus.
+    pub fn monitor_chain_latency_samples(&self) -> u32 {
+        let monitor = self
+            .monitor
+            .as_ref()
+            .map_or(0, |m| m.chain().latency_samples());
+        monitor.saturating_add(self.master.current().latency_samples())
+    }
+
     /// Jumps to `seconds`: stops sounding notes and restores every channel's
     /// controllers, program and pitch bend as they are at that point.
     pub fn seek(&mut self, seconds: f64) {
@@ -1098,6 +1107,9 @@ impl Engine {
     /// Renders `left.len()` frames (any length) into the buffers.
     pub fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
         self.master.begin_render(left.len());
+        if let Some(monitor) = &mut self.monitor {
+            monitor.begin_render(left.len());
+        }
         for track in &mut self.tracks {
             for sound in &mut track.sounds {
                 sound.begin_render(left.len());
@@ -1400,5 +1412,43 @@ impl Engine {
                 .unwrap_or_default(),
             None => self.master.current().problems.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+    use crate::audio::chain::Chain;
+    use crate::audio::dsp::Effect;
+
+    struct RenderProbe(Arc<AtomicUsize>);
+
+    impl Effect for RenderProbe {
+        fn begin_render(&mut self, frames: usize) {
+            self.0.store(frames, Ordering::Relaxed);
+        }
+
+        fn process(&mut self, _left: &mut [f32], _right: &mut [f32]) {}
+
+        fn reset(&mut self) {}
+    }
+
+    #[test]
+    fn render_forwards_begin_render_to_monitor_chain() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let bytes =
+            std::fs::read(root.join("node_modules/@coderline/alphatab/dist/soundfont/sonivox.sf3"))
+                .unwrap();
+        let font = Arc::new(crate::audio::parse_sound_font(&bytes).unwrap());
+        let mut engine = Engine::new(font, 48_000.0);
+        let seen = Arc::new(AtomicUsize::new(0));
+        let chain = Chain::from_blocks(vec![Box::new(RenderProbe(seen.clone()))]);
+        engine.set_monitor(Some(Monitor::new(chain, 48_000.0, BLOCK)));
+        let (mut l, mut r) = ([0.0; 128], [0.0; 128]);
+        engine.render(&mut l, &mut r);
+        assert_eq!(seen.load(Ordering::Relaxed), 128);
     }
 }

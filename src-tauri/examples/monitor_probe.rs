@@ -33,7 +33,7 @@ fn main() {
     let font = Arc::new(parse_sound_font(&bytes).unwrap());
 
     let rate = output::default_sample_rate().expect("no audio output");
-    let input = match Input::open(name, channel) {
+    let input = match Input::open(name, channel, None) {
         Ok(input) => input,
         Err(e) => {
             eprintln!("The input did not open: {e}");
@@ -57,7 +57,7 @@ fn main() {
         rate as f32,
     )));
     engine.lock().unwrap().set_monitor(Some(monitor));
-    let out = Output::open(engine.clone(), true).expect("the output did not open");
+    let out = Output::open(engine.clone(), None, None, true).expect("the output did not open");
 
     println!("time  input peak  queued  margin  underruns  in ms  out ms  dropouts");
     let started = Instant::now();
