@@ -8,6 +8,7 @@
 import { midi, type synth } from "@coderline/alphatab";
 
 import type { EffectSlot } from "@/lib/audio/effects";
+import { readAudioBufferSize, readAudioOutput } from "@/lib/audio/output";
 import type { ClickSoundId } from "@/lib/score/practice";
 import type { Score } from "@/lib/score/score";
 import {
@@ -23,6 +24,7 @@ import {
   loadEngineSoundFont,
   setEngineAutomation,
   setEngineChain,
+  setEngineDeviceConfig,
   setEngineDrumMix,
   setEngineMix,
   setEngineMonitor,
@@ -415,9 +417,19 @@ export class NativeEngine implements synth.IExternalMediaHandler {
     if (!this.monitoring) this.stopPolling();
   }
 
+  /** Applies any saved output device or buffer size preference before opening the engine. */
+  private async syncDeviceConfig() {
+    const outputDevice = readAudioOutput();
+    const bufferFrames = readAudioBufferSize();
+    if (outputDevice !== null || bufferFrames !== null) {
+      await setEngineDeviceConfig({ outputDevice, bufferFrames });
+    }
+  }
+
   /** Loads (once) and switches to a SoundFont, opening the audio output. */
   async useSoundFont(id: string, bytes: Uint8Array): Promise<EngineStatus> {
     const status = await this.enqueue(async () => {
+      await this.syncDeviceConfig();
       await loadEngineSoundFont(id, bytes);
       return startEngine(id);
     });
@@ -430,7 +442,10 @@ export class NativeEngine implements synth.IExternalMediaHandler {
    * bytes never pass through the page, which matters for banks of several hundred MB).
    */
   async useStoredSoundFont(id: string): Promise<EngineStatus> {
-    const status = await this.enqueue(async () => startEngine(await activateStoredSoundFont(id)));
+    const status = await this.enqueue(async () => {
+      await this.syncDeviceConfig();
+      return startEngine(await activateStoredSoundFont(id));
+    });
     this.soundFontId = id;
     return status;
   }

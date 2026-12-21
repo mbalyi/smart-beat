@@ -226,6 +226,10 @@ impl Effect for Limiter {
     fn meter_db(&self) -> Option<f32> {
         Some(self.meter_db)
     }
+
+    fn latency_samples(&self) -> u32 {
+        self.latency() as u32
+    }
 }
 
 #[cfg(test)]

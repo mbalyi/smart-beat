@@ -7,6 +7,12 @@ import {
   storeAudioInput,
   storeAudioInputChannel,
 } from "@/lib/audio/input";
+import {
+  readAudioBufferSize,
+  readAudioOutput,
+  storeAudioBufferSize,
+  storeAudioOutput,
+} from "@/lib/audio/output";
 import { onCloudChange } from "@/lib/cloud-changes";
 import { expectNoA11yViolations } from "@/test/axe";
 import { installMediaDevices } from "@/test/media-devices";
@@ -459,5 +465,58 @@ describe("SettingsDialog: cloud folder", () => {
     expect(
       calls.some((c) => /usage|telemetry/i.test(c.cmd) && c.cmd !== "get_usage_settings"),
     ).toBe(false);
+  });
+});
+
+describe("SettingsDialog: audio output and buffer size", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    storeAudioOutput(null);
+    storeAudioBufferSize(null);
+  });
+
+  it("chooses the output device and buffer size and sends them to the engine", async () => {
+    const calls = mockTauri({
+      audio_output_devices: () => ["MacBook Pro Speakers", "Volt 1"],
+    });
+    const { user } = renderSettings();
+
+    const output = await screen.findByRole("combobox", { name: "Output" });
+    const buffer = await screen.findByRole("combobox", { name: "Buffer size" });
+    expect(output).toHaveTextContent("System default");
+    expect(buffer).toHaveTextContent("Auto (128 while monitoring)");
+    await expectNoA11yViolations();
+
+    await user.click(output);
+    await user.click(await screen.findByRole("option", { name: "Volt 1" }));
+    expect(readAudioOutput()).toBe("Volt 1");
+    expect(calls.filter((c) => c.cmd === "audio_set_device_config").at(-1)?.args).toEqual({
+      outputDevice: "Volt 1",
+      bufferFrames: null,
+    });
+
+    await user.click(buffer);
+    await user.click(await screen.findByRole("option", { name: "64 samples (~1.3 ms)" }));
+    expect(readAudioBufferSize()).toBe(64);
+    expect(calls.filter((c) => c.cmd === "audio_set_device_config").at(-1)?.args).toEqual({
+      outputDevice: "Volt 1",
+      bufferFrames: 64,
+    });
+  });
+
+  it("rolls back and shows an alert when switching the output device fails", async () => {
+    mockTauri({
+      audio_output_devices: () => ["MacBook Pro Speakers", "Volt 1"],
+      audio_set_device_config: () => {
+        throw { kind: "audio", message: "“Volt 1” is not connected." };
+      },
+    });
+    const { user } = renderSettings();
+
+    const output = await screen.findByRole("combobox", { name: "Output" });
+    await user.click(output);
+    await user.click(await screen.findByRole("option", { name: "Volt 1" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/not connected/);
+    expect(readAudioOutput()).toBeNull();
   });
 });

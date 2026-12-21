@@ -1718,6 +1718,41 @@ fn monitor_track_commands_check_their_input() {
     // The engine's status has no monitor track then.
     let state = invoke(&window, "audio_state").unwrap();
     assert!(state.get("monitor").is_none_or(Value::is_null));
+
+    // Output device and buffer size configuration validation.
+    let configured = invoke_with(
+        &window,
+        "audio_set_device_config",
+        json!({ "outputDevice": "Volt 1", "bufferFrames": 64 }),
+    )
+    .unwrap()
+    .deserialize::<Value>()
+    .unwrap();
+    assert_eq!(configured["running"], false);
+    assert_eq!(
+        invoke_with(
+            &window,
+            "audio_set_device_config",
+            json!({ "outputDevice": null, "bufferFrames": 100 })
+        )
+        .unwrap_err()["kind"],
+        "audio"
+    );
+    assert_eq!(
+        invoke_with(
+            &window,
+            "audio_set_device_config",
+            json!({ "outputDevice": "x".repeat(300), "bufferFrames": null })
+        )
+        .unwrap_err()["kind"],
+        "audio"
+    );
+    invoke_with(
+        &window,
+        "audio_set_device_config",
+        json!({ "outputDevice": null, "bufferFrames": null }),
+    )
+    .unwrap();
 }
 
 #[test]

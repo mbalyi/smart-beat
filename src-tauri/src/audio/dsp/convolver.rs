@@ -177,6 +177,10 @@ impl Effect for Convolver {
         }
         self.filled = 0;
     }
+
+    fn latency_samples(&self) -> u32 {
+        PARTITION as u32
+    }
 }
 
 #[cfg(test)]

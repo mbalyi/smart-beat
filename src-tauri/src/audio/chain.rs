@@ -663,6 +663,18 @@ impl Chain {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn from_blocks(blocks: Vec<Box<dyn Effect>>) -> Self {
+        let slots = (0..blocks.len()).collect();
+        Self {
+            blocks,
+            layout: Vec::new(),
+            slots,
+            reduction: [0.0; MAX_TRACK_EFFECTS],
+            problems: Vec::new(),
+        }
+    }
+
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         for (block, &slot) in self.blocks.iter_mut().zip(&self.slots) {
             block.process(left, right);

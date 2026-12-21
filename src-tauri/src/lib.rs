@@ -291,6 +291,8 @@ pub fn setup<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             audio::audio_set_monitor,
             audio::audio_set_monitor_chain,
             audio::audio_input_channels,
+            audio::audio_output_devices,
+            audio::audio_set_device_config,
             audio::audio_state,
             audio::audio_render,
             audio::library_list,

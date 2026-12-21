@@ -212,8 +212,8 @@ pub struct MonitorStatus {
 struct MonitorState {
     data: MonitorData,
     input: Option<Input>,
-    /// The device and channel the open input was opened for.
-    opened_for: (Option<String>, Option<u16>),
+    /// The device, channel and buffer size the open input was opened for.
+    opened_for: (Option<String>, Option<u16>, Option<u32>),
     /// Why the input could not be opened.
     error: Option<String>,
 }
@@ -223,6 +223,10 @@ struct Inner {
     sound_fonts: HashMap<String, Arc<SoundFont>>,
     engine: Option<Arc<Mutex<Engine>>>,
     output: Option<Output>,
+    /// Preferred output device name (None: the system's default output).
+    output_device: Option<String>,
+    /// Explicit I/O buffer size in frames (None: automatic).
+    buffer_frames: Option<u32>,
     sound_font_id: Option<String>,
     song: Option<Arc<Song>>,
     mixes: Vec<BusMix>,
@@ -767,6 +771,7 @@ fn sync_monitor(state: &AudioState, inner: &mut Inner, rebuild: bool) -> Result<
     };
     let rate = engine.lock().unwrap().sample_rate();
     let mut old: Vec<Box<dyn std::any::Any + Send>> = Vec::new();
+    let buffer_frames = inner.buffer_frames;
     let Some(monitor) = inner.monitor.as_mut() else {
         if let Some(m) = engine.lock().unwrap().set_monitor(None) {
             old.push(Box::new(m));
@@ -774,7 +779,11 @@ fn sync_monitor(state: &AudioState, inner: &mut Inner, rebuild: bool) -> Result<
         drop(old);
         return set_low_latency(inner, false);
     };
-    let wanted = (monitor.data.device.clone(), monitor.data.channel);
+    let wanted = (
+        monitor.data.device.clone(),
+        monitor.data.channel,
+        buffer_frames,
+    );
     let stale = monitor
         .input
         .as_ref()
@@ -790,7 +799,7 @@ fn sync_monitor(state: &AudioState, inner: &mut Inner, rebuild: bool) -> Result<
     if monitor.data.params.enabled && monitor.input.is_none() {
         // The old stream is closed before the device is opened again.
         drop(std::mem::take(&mut old));
-        match Input::open(wanted.0.as_deref(), wanted.1) {
+        match Input::open(wanted.0.as_deref(), wanted.1, wanted.2) {
             Ok(input) => {
                 monitor.input = Some(input);
                 monitor.opened_for = wanted;
@@ -855,12 +864,17 @@ fn set_low_latency(inner: &mut Inner, low_latency: bool) -> Result<(), CommandEr
     let (Some(engine), Some(output)) = (&inner.engine, &inner.output) else {
         return Ok(());
     };
-    if output.low_latency == low_latency {
+    if output.low_latency == low_latency
+        && output.device == inner.output_device
+        && output.buffer_frames == inner.buffer_frames
+    {
         return Ok(());
     }
     let engine = engine.clone();
+    let device = inner.output_device.clone();
+    let buffer_frames = inner.buffer_frames;
     replace_output(&mut inner.output, || {
-        Output::open(engine, low_latency).map_err(audio_error)
+        Output::open(engine, device.as_deref(), buffer_frames, low_latency).map_err(audio_error)
     })?;
     Ok(())
 }
@@ -888,20 +902,25 @@ fn monitor_status(inner: &Inner) -> Option<MonitorStatus> {
         });
     };
     let error = input.error();
-    // Input buffer, what waits in the ring, and the output's latency.
-    let queued = inner
+    // Input buffer, what waits in the ring, the monitor/master effect chains,
+    // and the output's latency.
+    let (queued, chain_ms) = inner
         .engine
         .as_ref()
         .and_then(|e| {
             let e = e.try_lock().ok()?;
-            e.monitor()?.reader().map(Reader::queued)
+            let queued = e.monitor()?.reader().map(Reader::queued).unwrap_or(0);
+            let chain_ms = f64::from(e.monitor_chain_latency_samples()) * 1000.0
+                / f64::from(e.sample_rate().max(1.0));
+            Some((queued, chain_ms))
         })
-        .unwrap_or(0);
+        .unwrap_or((0, 0.0));
     let output_ms = inner.output.as_ref().map_or(0.0, |o| {
         o.published.latency_us.load(Ordering::Relaxed) as f64 / 1000.0
     });
     let latency_ms = input.latency().as_secs_f64() * 1000.0
         + queued as f64 * 1000.0 / input.sample_rate.max(1) as f64
+        + chain_ms
         + output_ms;
     Some(MonitorStatus {
         open: error.is_none(),
@@ -959,7 +978,8 @@ pub fn audio_start(
         .ok_or_else(|| audio_error("The SoundFont is not loaded"))?;
     if inner.output.is_none() || inner.sound_font_id.as_deref() != Some(&sound_font) {
         inner.output = None;
-        let rate = output::default_sample_rate().map_err(audio_error)?;
+        let rate =
+            output::device_sample_rate(inner.output_device.as_deref()).map_err(audio_error)?;
         let mut engine = Engine::new(font, rate as f32);
         if let Some(song) = inner.song.clone() {
             engine.load(song).map_err(audio_error)?;
@@ -969,7 +989,13 @@ pub fn audio_start(
             .monitor
             .as_ref()
             .is_some_and(|m| m.data.params.enabled);
-        let output = Output::open(engine.clone(), monitoring).map_err(audio_error)?;
+        let output = Output::open(
+            engine.clone(),
+            inner.output_device.as_deref(),
+            inner.buffer_frames,
+            monitoring,
+        )
+        .map_err(audio_error)?;
         inner.engine = Some(engine);
         inner.output = Some(output);
         inner.sound_font_id = Some(sound_font);
@@ -1781,7 +1807,7 @@ pub fn audio_set_monitor(
                 inner.monitor = Some(MonitorState {
                     data,
                     input: None,
-                    opened_for: (None, None),
+                    opened_for: (None, None, None),
                     error: None,
                 })
             }
@@ -1855,6 +1881,98 @@ pub fn audio_input_channels(device: Option<String>) -> Result<u16, CommandError>
         };
         CommandError::new(kind, e)
     })
+}
+
+/// Lists the system's audio output devices by name.
+#[tauri::command(async)]
+pub fn audio_output_devices() -> Result<Vec<String>, CommandError> {
+    output::list_output_devices().map_err(audio_error)
+}
+
+const VALID_BUFFER_FRAMES: &[u32] = &[32, 64, 128, 256, 512, 1024];
+
+/// Chooses the audio output device (none: the system's default) and the
+/// preferred I/O buffer size in frames (none: automatic). When the engine is
+/// running, reopens the output (and the monitor input when the buffer size
+/// changes) so the change takes effect immediately.
+#[tauri::command(async)]
+pub fn audio_set_device_config(
+    output_device: Option<String>,
+    buffer_frames: Option<u32>,
+    state: State<'_, AudioState>,
+) -> Result<EngineStatus, CommandError> {
+    if output_device
+        .as_ref()
+        .is_some_and(|d| d.chars().count() > input::MAX_NAME)
+    {
+        return Err(audio_error("The output's name is too long"));
+    }
+    if let Some(frames) = buffer_frames
+        && !VALID_BUFFER_FRAMES.contains(&frames)
+    {
+        return Err(audio_error(
+            "Buffer size must be 32, 64, 128, 256, 512 or 1024 samples",
+        ));
+    }
+    let output_device = output_device.filter(|d| !d.trim().is_empty());
+    let mut inner = state.inner.lock().unwrap();
+    if inner.output_device == output_device && inner.buffer_frames == buffer_frames {
+        return status(&inner);
+    }
+    let map_output_err = |e: String| {
+        let kind = if e.ends_with("is not connected.") {
+            ErrorKind::NotFound
+        } else {
+            ErrorKind::Audio
+        };
+        CommandError::new(kind, e)
+    };
+    if let (Some(engine), Some(current_out)) = (inner.engine.clone(), inner.output.as_ref()) {
+        let new_rate =
+            output::device_sample_rate(output_device.as_deref()).map_err(map_output_err)?;
+        let monitoring = inner
+            .monitor
+            .as_ref()
+            .is_some_and(|m| m.data.params.enabled);
+        if new_rate != current_out.sample_rate {
+            let font = inner
+                .sound_font_id
+                .as_ref()
+                .and_then(|id| inner.sound_fonts.get(id))
+                .cloned()
+                .ok_or_else(|| audio_error("The SoundFont is not loaded"))?;
+            let mut fresh = Engine::new(font, new_rate as f32);
+            if let Some(song) = inner.song.clone() {
+                fresh.load(song).map_err(audio_error)?;
+            }
+            let fresh = Arc::new(Mutex::new(fresh));
+            let replacement = Output::open(
+                fresh.clone(),
+                output_device.as_deref(),
+                buffer_frames,
+                monitoring,
+            )
+            .map_err(map_output_err)?;
+            inner.output_device = output_device;
+            inner.buffer_frames = buffer_frames;
+            inner.engine = Some(fresh);
+            inner.output = Some(replacement);
+            configure_running(&state, &inner)?;
+            sync_monitor(&state, &mut inner, true)?;
+        } else {
+            replace_output(&mut inner.output, || {
+                Output::open(engine, output_device.as_deref(), buffer_frames, monitoring)
+                    .map_err(map_output_err)
+            })?;
+            inner.output_device = output_device;
+            inner.buffer_frames = buffer_frames;
+            sync_monitor(&state, &mut inner, false)?;
+        }
+    } else {
+        inner.output_device = output_device;
+        inner.buffer_frames = buffer_frames;
+    }
+    status(&inner)
 }
 
 #[tauri::command(async)]
@@ -2482,7 +2600,7 @@ mod tests {
                     channel: None,
                 },
                 input: None,
-                opened_for: (None, None),
+                opened_for: (None, None, None),
                 error: None,
             });
         }

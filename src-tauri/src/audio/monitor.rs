@@ -27,6 +27,8 @@ const MARGIN_STEP: usize = 64;
 const MAX_MARGIN: usize = 4_096;
 /// Seconds over which the ring's lowest fill is measured.
 const WINDOW_SECONDS: f64 = 0.25;
+/// Consecutive clean windows before the margin steps back down (5 seconds).
+const RECOVER_WINDOWS: u32 = 20;
 /// Largest speed-up or slow-down that keeps the ring near its margin.
 const MAX_CORRECTION: f64 = 0.002;
 /// Within this many samples of the margin, the reader does not correct (and
@@ -131,6 +133,8 @@ pub struct Reader {
     window_min: usize,
     window_left: usize,
     window_len: usize,
+    /// Consecutive windows without an underrun, to step the margin back down.
+    clean_windows: u32,
     /// Times the ring ran empty.
     pub underruns: u32,
     /// Loudest input sample since the meters were last read.
@@ -151,6 +155,7 @@ impl Reader {
             window_min: usize::MAX,
             window_left: window_len,
             window_len,
+            clean_windows: 0,
             underruns: 0,
             peak: 0.0,
         }
@@ -219,6 +224,7 @@ impl Reader {
                     self.margin = (self.margin + MARGIN_STEP).min(MAX_MARGIN);
                     self.window_min = usize::MAX;
                     self.window_left = self.window_len;
+                    self.clean_windows = 0;
                     self.correction = 1.0;
                     return true;
                 };
@@ -242,6 +248,13 @@ impl Reader {
         self.window_left = self.window_len;
         if lowest == usize::MAX {
             return;
+        }
+        if self.margin > START_MARGIN {
+            self.clean_windows = self.clean_windows.saturating_add(1);
+            if self.clean_windows >= RECOVER_WINDOWS {
+                self.margin = self.margin.saturating_sub(MARGIN_STEP).max(START_MARGIN);
+                self.clean_windows = 0;
+            }
         }
         if lowest > self.margin + JUMP_SAMPLES {
             self.ring.skip(lowest - self.margin);
@@ -407,6 +420,10 @@ impl Monitor {
 
     pub fn chain(&self) -> &Chain {
         self.chain.current()
+    }
+
+    pub fn begin_render(&mut self, frames: usize) {
+        self.chain.begin_render(frames);
     }
 
     pub fn is_solo(&self) -> bool {
@@ -759,6 +776,32 @@ mod tests {
         let retired = monitor.set_prepared_params(MonitorParams::default(), None, true);
         assert!(retired.0.is_some());
         assert!(monitor.eq.is_none());
+    }
+
+    #[test]
+    fn margin_recovers_after_clean_windows() {
+        let ring = Arc::new(Ring::new(RING_CAPACITY));
+        let mut reader = Reader::new(ring.clone(), 48_000.0, 48_000.0);
+        // Trigger an underrun so the margin grows.
+        ring.push(&[0.5; 200]);
+        let mut block = [0.0f32; 64];
+        for _ in 0..10 {
+            reader.read(&mut block);
+        }
+        let raised = reader.margin();
+        assert!(raised > START_MARGIN);
+        // Feed steadily for just over 5 seconds (20 clean 0.25 s windows).
+        ring.push(&vec![0.5; raised + 256]);
+        let blocks = (6.0 * 48_000.0 / 64.0) as usize;
+        for _ in 0..blocks {
+            ring.push(&[0.5; 64]);
+            reader.read(&mut block);
+        }
+        assert!(
+            reader.margin() < raised,
+            "margin should step back down from {raised}, stayed at {}",
+            reader.margin()
+        );
     }
 
     #[test]
