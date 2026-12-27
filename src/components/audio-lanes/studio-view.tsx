@@ -1,3 +1,4 @@
+import { isDrumLane } from "@/lib/midi-editor/controllers";
 import {
   ArrowLeftIcon,
   AudioWaveformIcon,
@@ -25,6 +26,7 @@ import { LaneResizeHandle } from "@/components/audio-lanes/lane-resize-handle";
 import { MarkerList, MarkerRuler, MarkerToolbar } from "@/components/audio-lanes/marker-ruler";
 import { SelectedClipsPanel } from "@/components/audio-lanes/multi-clip-properties";
 import { MarqueeBox, SelectionStatus } from "@/components/audio-lanes/selection-overlay";
+import { LiveTakeOverlay } from "@/components/midi/live-take-overlay";
 import { MARKER_SHORTCUTS, useMarkers } from "@/components/audio-lanes/use-markers";
 import { SpectrogramView } from "@/components/audio-lanes/spectrogram-view";
 import type { AudioLanesController, SnapMode } from "@/components/audio-lanes/use-audio-lanes";
@@ -635,6 +637,7 @@ function StudioLane({
                 key={clip.id}
                 clip={clip}
                 laneName={lane.name}
+                drums={isDrumLane(lane)}
                 color={color}
                 info={lanes.infos.get(clip.takes[clip.take]?.sourceId ?? "")}
                 missing={clip.takes.some((t) => lanes.missing.has(t.sourceId))}
@@ -665,6 +668,15 @@ function StudioLane({
                 edits={lanes}
               />
             ))}
+            {lane.kind === "midi" && (
+              <LiveTakeOverlay
+                laneId={lane.id}
+                color={color}
+                toX={toX}
+                drums={isDrumLane(lane)}
+                compact={compact}
+              />
+            )}
             {lane.clips.some((c) => c.takes.length > 1) && (
               <span className="pointer-events-none absolute right-1 bottom-0.5 text-[10px] text-muted-foreground">
                 takes

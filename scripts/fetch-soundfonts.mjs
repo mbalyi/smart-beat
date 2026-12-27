@@ -39,11 +39,27 @@ function hasExpectedContent(file, expected) {
   return existsSync(file) && sha256(readFileSync(file)) === expected;
 }
 
+const ATTEMPTS = 4;
+
+/** The file's bytes. A busy server or a dropped connection is tried again, waiting longer each time. */
+async function get(url) {
+  for (let attempt = 1; ; attempt++) {
+    let retry = true;
+    try {
+      const response = await fetch(url);
+      if (response.ok) return Buffer.from(await response.arrayBuffer());
+      retry = response.status === 429 || response.status >= 500;
+      throw new Error(`GET ${url} failed: ${response.status} ${response.statusText}`);
+    } catch (error) {
+      if (!retry || attempt === ATTEMPTS) throw error;
+      console.warn(`${error.message}; trying again (${attempt + 1} of ${ATTEMPTS})`);
+      await new Promise((resolve) => setTimeout(resolve, 2000 * 2 ** (attempt - 1)));
+    }
+  }
+}
+
 async function download(name, expected) {
-  const url = `${SOURCE}/${encodeURIComponent(name)}`;
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`GET ${url} failed: ${response.status} ${response.statusText}`);
-  const bytes = Buffer.from(await response.arrayBuffer());
+  const bytes = await get(`${SOURCE}/${encodeURIComponent(name)}`);
   const actual = sha256(bytes);
   if (actual !== expected) {
     throw new Error(`${name}: checksum mismatch (expected ${expected}, got ${actual})`);

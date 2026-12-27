@@ -18,3 +18,15 @@ Pick what you want from the issue and update it in one branch and one PR, as for
 - The report lists direct dependencies only (`--root-deps-only` for Cargo). Transitive updates come with `cargo update` and `pnpm update`.
 - An action is listed only when its newest release has a higher major version than the one pinned in the workflows.
 - To change the day, edit the `cron` line. To get pull requests back for one ecosystem, raise its `open-pull-requests-limit`.
+
+## Temporary security exceptions
+
+An advisory is ignored in [`deny.toml`](../deny.toml) only while we cannot update past it. Each one is listed here, with the condition for removing it.
+
+### RUSTSEC-2026-0724: zbus 5.19
+
+Ignored as of 2026-12-27. Fixed in zbus 6.9.0. Tracked in [#268](https://github.com/mbalyi/smart-beat/issues/268).
+
+- **Effect:** on Linux, one unusual D-Bus message could cut the app off from system services, such as the keychain and the "Host a network" Wi-Fi hotspot.
+- **Why ignored:** the app uses zbus directly, and `tauri-plugin-opener`, `tauri-plugin-single-instance` and the keychain library (`keyring` 4.2, through `secret-service`) still require zbus 5.
+- **Remove when:** both plugins and a stable `keyring` release support zbus 6.9 or newer. Upgrade the app's own zbus at the same time, then delete the exception. The plugin work is tracked upstream in [plugins-workspace#3716](https://github.com/tauri-apps/plugins-workspace/issues/3716).

@@ -481,17 +481,23 @@ describe("usePracticeTogether: the host's transport", () => {
 
   it("ignores a guest's request that makes no sense now", async () => {
     const { player, guest } = await hosting();
+    // Requests arrive in order, so once the one that does make sense is scheduled, the host has
+    // already seen the ones before it. A fixed wait is not enough on a busy computer.
     player.isPlaying.mockReturnValue(true);
     act(() => {
       guest.session.request("play");
       guest.session.request("seek", 3840);
+      guest.session.request("pause");
     });
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(guest.log.scheduled).toEqual([]);
+    await waitFor(() => expect(guest.log.scheduled).not.toHaveLength(0), { timeout: 3000 });
+    expect(guest.log.scheduled.map((command) => command.action)).toEqual(["pause"]);
     player.isPlaying.mockReturnValue(false);
-    act(() => void guest.session.request("pause"));
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(guest.log.scheduled).toEqual([]);
+    act(() => {
+      guest.session.request("pause");
+      guest.session.request("seek", 7680);
+    });
+    await waitFor(() => expect(guest.log.scheduled).not.toHaveLength(1), { timeout: 3000 });
+    expect(guest.log.scheduled.map((command) => command.action)).toEqual(["pause", "seek"]);
   });
 
   it("moves to the position the guest picked, while stopped", async () => {
