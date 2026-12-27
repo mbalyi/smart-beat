@@ -54,4 +54,9 @@ allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # Only flag unmaintained crates we depend on directly; Tauri's transitive
 # GTK 3 bindings are tracked upstream.
 unmaintained = "workspace"
-ignore = []
+ignore = [
+    # zbus < 6.9.0 stops reading D-Bus on an unknown header field. tauri-plugin-opener and
+    # tauri-plugin-single-instance still require zbus 5, so it cannot be upgraded yet.
+    # Remove once they support zbus 6.9+ and the app's own zbus is upgraded; see docs/dependencies.md.
+    { id = "RUSTSEC-2026-0724", reason = "temporary: Tauri plugins still require zbus 5" },
+]
