@@ -56,11 +56,17 @@ test.describe("quitting with unsaved tabs (#280)", () => {
 
   test("Discard all quits without saving", async ({ app }) => {
     await editedNewSong(app);
-    await emitMenuAction(app, "new-song");
+    // A second tab, edited too: typed once its score is ready and focused.
+    await newSong(app);
     await expect(
       app.getByRole("navigation", { name: "Open songs" }).getByRole("listitem"),
     ).toHaveCount(2);
     await app.keyboard.press("5");
+    await expect(
+      app
+        .getByRole("navigation", { name: "Open songs" })
+        .getByRole("button", { name: /^(?!Close ).*\(edited\)$/ }),
+    ).toHaveCount(2);
     await requestQuit(app);
     const dialog = quitDialog(app);
     await expect(dialog.getByRole("listitem")).toHaveCount(2);
