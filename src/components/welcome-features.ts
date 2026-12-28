@@ -91,7 +91,7 @@ export const FEATURES: readonly Feature[] = [
     badge: "Available",
     status: "available",
     description:
-      "Play the same tab with someone else, in time. Up to ten players on the same network or over the internet start and stop together, and share the metronome, speed and loops. Each of you hears your own sound, and everyone can edit the tab at the same time, see where the others are and share the audio tracks. Bring more tabs into the same session without leaving it.",
+      "Play the same tab with someone else, in time. Up to ten players on the same network or over the internet start and stop together, and share the metronome, speed and loops. Each of you hears your own sound, and everyone can edit the tab at the same time, see where the others are and share the audio tracks. Bring more tabs into the same session without leaving it. Writing a song together? Edit together lets everyone edit and listen on their own, with a Play together for all of you.",
   },
   {
     title: "Audio tracks & editing",

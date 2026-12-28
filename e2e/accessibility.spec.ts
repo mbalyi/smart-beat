@@ -288,7 +288,7 @@ test.describe("accessibility", () => {
     browserName,
   }) => {
     await openSong(app);
-    const edit = app.getByRole("button", { name: "Edit" });
+    const edit = app.getByRole("button", { name: "Edit", exact: true });
     await edit.focus();
     await app.keyboard.press("Enter");
     await expect(scoreRegion(app)).toBeFocused();

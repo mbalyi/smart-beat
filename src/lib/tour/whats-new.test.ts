@@ -202,3 +202,18 @@ describe("following a player in the registry (#277)", () => {
     );
   });
 });
+
+describe("Edit together in the registry (#281)", () => {
+  it("is announced in 1.4.0 as a What's new entry, without a tour of its own", () => {
+    const entry = FEATURE_REGISTRY.find((x) => x.id === "edit-together");
+    expect(entry).toMatchObject({ since: "1.4.0", title: "Edit together" });
+    expect(entry?.tour).toBeUndefined();
+    expect(entry?.summary).toMatch(/Play together/);
+    expect(pendingFeatures("1.3.1", "1.4.0", FEATURE_REGISTRY).map((x) => x.id)).toContain(
+      "edit-together",
+    );
+    expect(pendingFeatures("1.3.0", "1.3.1", FEATURE_REGISTRY).map((x) => x.id)).not.toContain(
+      "edit-together",
+    );
+  });
+});

@@ -78,6 +78,7 @@ export function WorkspaceToolbar({
   bar,
   barCount,
   onPlayPause,
+  playLocked,
   onStop,
   onSeekBar,
   onTempo,
@@ -133,6 +134,8 @@ export function WorkspaceToolbar({
   bar: number;
   barCount: number;
   onPlayPause: () => void;
+  /** Why Play and Pause cannot be used now (Edit together's group playback runs, #281). */
+  playLocked?: string;
   onStop: () => void;
   onSeekBar: (barIndex: number) => void;
   /** Opens the tempo dialog. */
@@ -223,6 +226,7 @@ export function WorkspaceToolbar({
           onFirst={() => onSeekBar(0)}
           onPrevious={() => onSeekBar(Math.max(0, bar - 1))}
           onPlayPause={onPlayPause}
+          playLocked={playLocked}
           onStop={onStop}
           onNext={() => onSeekBar(Math.min(barCount - 1, bar + 1))}
           onLast={() => onSeekBar(barCount - 1)}

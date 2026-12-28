@@ -710,3 +710,59 @@ describe("edit grants (#271)", () => {
     expect(grants.canEdit("a")).toBe(false);
   });
 });
+
+describe("an Edit together room (#281)", () => {
+  it("welcomes guests to Edit together, and every player may edit until the host says View", async () => {
+    const host = makeHost({ mode: "cowrite" });
+    expect(host.room.mode).toBe("cowrite");
+    expect(host.room.snapshot.mode).toBe("cowrite");
+    // A guest that came with a Practice together code takes the host's kind of session.
+    const { guest } = await join(host, "Ann");
+    expect(guest.session.snapshot.phase).toBe("synchronized");
+    expect(guest.session.snapshot.mode).toBe("cowrite");
+    const ann = host.room.snapshot.peers![0]!.id;
+    expect(host.room.grants.byDefault).toBe(true);
+    expect(host.room.grants.canEdit(ann)).toBe(true);
+    host.room.grants.set(ann, false);
+    expect(host.room.grants.canEdit(ann)).toBe(false);
+  });
+
+  it("turns away an app that does not know Edit together, with a reason it can explain", async () => {
+    const host = makeHost({ mode: "cowrite" });
+    const pair = memoryPair({ up: 2, down: 2 });
+    const said: string[] = [];
+    pair[1].onFrame((text) => said.push(text));
+    openPair(pair);
+    host.acceptor.arrive(pair[0] as GuestLink, { address: "10.0.0.9" });
+    // What an app from before #281 says: no "cowrite" among its capabilities.
+    pair[1].send(
+      encode(
+        {
+          type: "hello",
+          name: "Old app",
+          role: "guest",
+          caps: ["transport", "tab", "edit", "lanes", "halt"],
+          score: SCORE,
+          guest: "old0000000000000",
+        },
+        1,
+      ),
+    );
+    await vi.advanceTimersByTimeAsync(500);
+    expect(said.map((t) => JSON.parse(t).msg)).toContainEqual({
+      type: "refuse",
+      reason: "version",
+    });
+    expect(host.log.approvals).toEqual([]);
+    expect(host.room.snapshot.peers).toEqual([]);
+  });
+
+  it("is Practice together by default: players join view-only, as before", async () => {
+    const host = makeHost();
+    expect(host.room.mode).toBe("practice");
+    const { guest } = await join(host, "Ann", { mode: "cowrite" });
+    // A guest that asked for Edit together takes the host's Practice together.
+    expect(guest.session.snapshot.mode).toBe("practice");
+    expect(host.room.grants.canEdit(host.room.snapshot.peers![0]!.id)).toBe(false);
+  });
+});

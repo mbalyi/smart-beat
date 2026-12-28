@@ -65,6 +65,7 @@ type MenuAction =
   | "toggle-loop"
   | "speed-trainer"
   | "practice-together"
+  | "edit-together"
   | "toggle-metronome"
   | "toggle-count-in"
   | "shortcuts"

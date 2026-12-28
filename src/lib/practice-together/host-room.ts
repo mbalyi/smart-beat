@@ -22,6 +22,7 @@ import {
   type SourceMessage,
   type Message,
   type ScoreFingerprint,
+  type TogetherKind,
 } from "@/lib/practice-together/protocol";
 import {
   Session,
@@ -231,6 +232,11 @@ export interface HostRoomOptions {
   seatHoldMs?: number;
   /** Players at most, the host included. */
   maxPlayers?: number;
+  /**
+   * What the session is for (#281; default Practice together). In Edit together every player
+   * may edit unless the host sets them to View, and an app that does not know it is turned away.
+   */
+  mode?: TogetherKind;
 }
 
 export class HostRoom {
@@ -266,8 +272,13 @@ export class HostRoom {
   private ended = false;
   private state: SessionState;
   private editHooks: RoomEditHooks | null = null;
-  /** Who may edit (kept here so it survives `rebind`, a new tab and a reconnect, #271). */
-  readonly grants = new EditGrants();
+  /**
+   * Who may edit (kept here so it survives `rebind`, a new tab and a reconnect, #271). Players
+   * join view-only, in Edit together they join able to edit (#281).
+   */
+  readonly grants: EditGrants;
+  /** What the session is for (#281). */
+  readonly mode: TogetherKind;
   private sourceHooks: RoomSourceHooks | null = null;
 
   constructor(options: HostRoomOptions) {
@@ -280,6 +291,8 @@ export class HostRoom {
     this.sessionId = options.session ?? randomId();
     this.holdMs = options.seatHoldMs ?? SEAT_HOLD_MS;
     this.maxPlayers = options.maxPlayers ?? MAX_PLAYERS;
+    this.mode = options.mode ?? "practice";
+    this.grants = new EditGrants(this.mode === "cowrite");
     this.state = this.build();
     this.stops.push(
       this.acceptor.onGuest((link, info) => this.arrived(link, info)),
@@ -592,6 +605,7 @@ export class HostRoom {
       now: this.now,
       session: this.sessionId,
       reconnectMs: this.holdMs,
+      mode: this.mode,
       hooks: this.seatHooks(() => seat),
     });
     const seat: Seat = {
@@ -802,6 +816,7 @@ export class HostRoom {
       transfer: states.find((s) => s.transfer)?.transfer ?? null,
       peers: seats.map((seat) => this.info(seat)),
       listening: this.listening,
+      mode: this.mode,
     };
   }
 

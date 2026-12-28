@@ -68,7 +68,7 @@ test.describe("Guitar Pro 5 files (#53)", () => {
     expect(kick).toBeLessThan(snare);
 
     // Up and down walk every line of the drum tab, the empty ones too (#178).
-    await app.getByRole("button", { name: "Edit" }).click();
+    await app.getByRole("button", { name: "Edit", exact: true }).click();
     await waitForAnimations(app);
     await app.keyboard.press("ControlOrMeta+ArrowRight"); // bar 2
     await app.keyboard.press("ArrowUp");

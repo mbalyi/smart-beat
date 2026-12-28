@@ -63,7 +63,7 @@ test.describe("drum tab (#49)", () => {
   }) => {
     await openSong(app);
     await showDrums(app, "Tab");
-    await app.getByRole("button", { name: "Edit" }).click();
+    await app.getByRole("button", { name: "Edit", exact: true }).click();
     // The score redraws when edit mode opens: click once it has settled.
     await expect(app.getByRole("toolbar", { name: "Edit" })).toBeVisible();
     await waitForAnimations(app);
@@ -76,7 +76,7 @@ test.describe("drum tab (#49)", () => {
     await expect.poll(() => editorStatus(app)).toMatch(/Bar 1/);
     await expect(app.getByTestId("edit-cursor-note").first()).toBeVisible();
 
-    await app.getByRole("button", { name: "Edit" }).click();
+    await app.getByRole("button", { name: "Edit", exact: true }).click();
     await app.getByRole("button", { name: "Play" }).click();
     await expect(app.getByRole("button", { name: "Pause" })).toBeVisible();
     await app.getByRole("button", { name: "Stop" }).click();
@@ -87,7 +87,7 @@ test.describe("drum tab (#49)", () => {
   }) => {
     await openSong(app);
     await showDrums(app, "Tab");
-    await app.getByRole("button", { name: "Edit" }).click();
+    await app.getByRole("button", { name: "Edit", exact: true }).click();
     await expect(app.getByRole("toolbar", { name: "Edit" })).toBeVisible();
     await waitForAnimations(app);
     const firstHit = scoreRegion(app)
@@ -134,7 +134,7 @@ test.describe("drum tab (#49)", () => {
     await app.getByRole("combobox", { name: "Track" }).click();
     await app.getByRole("option", { name: "Drums" }).click();
     await app.getByRole("button", { name: "Drum pads" }).click();
-    await app.getByRole("button", { name: "Edit" }).click();
+    await app.getByRole("button", { name: "Edit", exact: true }).click();
     await app
       .getByRole("radiogroup", { name: "Drum view" })
       .getByRole("radio", { name: "Virtual drumkit" })
@@ -167,7 +167,7 @@ test.describe("drum tab (#49)", () => {
     await emitMenuAction(app, "undo");
 
     // The same action from the inspector, from view mode again.
-    await app.getByRole("button", { name: "Edit" }).click();
+    await app.getByRole("button", { name: "Edit", exact: true }).click();
     await expect(app.getByRole("toolbar", { name: "Edit" })).toBeHidden();
     await app.getByRole("tab", { name: "Track" }).click();
     await app.getByRole("button", { name: "Normalize drum notation", exact: true }).click();

@@ -79,7 +79,7 @@ A guest does not need the host's tab beforehand. When its `hello` carries anothe
 | Message             | Purpose                                                                                                                           |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | `hello` / `welcome` | The guest introduces itself (name, capabilities, score fingerprint, its own `guest` id); the host answers with the session id     |
-| `refuse`            | `version`, `score`, `declined`, `busy`, `full` (ten players) or `banned`                                                          |
+| `refuse`            | `version`, `score`, `declined`, `busy`, `full` (ten players), `banned` or `cowrite` (see Edit together)                           |
 | `ping` / `pong`     | Four timestamps for the clock exchange                                                                                            |
 | `cmd`               | `play`, `pause`, `stop`, `seek` or `settings`, with tick, speed, loop, metronome, count-in and the host time `at` it takes effect |
 | `ready` / `abort`   | The guest is (not) ready for command `id`; the host calls a start off                                                             |
@@ -300,3 +300,18 @@ Everyone in the session can edit the tab in play at the same time. A change show
 **Playback.** Edits from other players go through the same path as the player's own: the sound is rebuilt after playback stops (the player already defers it), and nothing touches the shared clock, the position or the practice settings. Messages are split to fit a frame (16 K characters); a big paste is cut into small operations first.
 
 **Limits.** Live editing is for the tab in play. Other tabs in the session are sent when the host moves to them. Moving or reordering tracks, and an edit that changes tracks and bar lines at once, send the whole tab again. Two players who set the same value at the same moment: the host's order wins, so one of the two changes is replaced. Some edits change other bars as a side effect (deleting the first bar moves the instrument change to the next one); in a long run of random edits by three players, a few in a hundred ended with a difference of that kind. The check for copies that differ for six seconds sends the tab again then (at most three times).
+
+## Edit together
+
+Edit together (#281) is a session made for writing a tab together. It is Practice together with other playback rules: the same dialog, host and join flow (same network or over the internet), roster, tab sharing, editing and audio lanes. Open it from **Edit together** on the start screen, the **Edit together** button in the toolbar, or **Playback › Edit Together**.
+
+**What differs.**
+
+- **Everyone can edit.** A player joins able to edit (`HostRoom` makes its `EditGrants` with `byDefault` on). The host can still set a player to **View** in the roster, and **Allow everyone to edit** works as before. A kicked player who comes back can edit again (the grant is dropped, the default applies).
+- **The toolbar's transport plays only on your computer** (solo playback). Play, Pause, Stop, the bar buttons and a click in the score do not go to the session (`intercept` returns false), and the speed, loop, metronome and count-in are every player's own: the host's are not sent as `settings`, and a guest's are not locked.
+- **Play together.** A labelled group next to the transport (`group-transport.tsx`, `role="group"`, named "Play together") has Play/Pause and Stop for everyone. Anyone in the session can use it: on the host it is `HostRoom.command` / `halt`, on a guest it is a `request` that the host turns into the same shared start for all (the guest's own position is where it starts). A Play together uses the host's speed, loop, metronome and count-in, like every shared start. It stops the solo playback of every player first (`prepare` pauses it), and a Pause or Stop together only stops a Play together: a player's solo playback is left alone. The status beside the buttons says **Playing together** or **Playing solo**. While a Play together runs, the solo Play is disabled ("Group playback is running"); the solo Stop stops it on this computer only.
+- **Editing works during both.** Edits from other players never restart or stop playback, solo or together: the sound is rebuilt at the next pause, as for your own edits.
+
+**Protocol.** The capability is `cowrite`. A guest says what it came for in its `hello` (`mode: "cowrite"`, left out for Practice together); the host's kind wins and its `welcome` says it (`mode: "cowrite"`, none for Practice together, which is what an older host sends). A guest that joined with the other kind of code takes the host's and is told so ("This is an Edit together session" or "This is a Practice together session"). An Edit together host turns away an app without the `cowrite` capability before asking the host: such an app predates Edit together and does not know the `cowrite` refusal, so it is sent `version`, which it shows as "update both apps". A guest that knows the reason shows "This is an Edit together session. Update Smart Beat to join it."
+
+**Counters.** `edit_together_open` (where from), `edit_together_host` and `edit_together_join` (same network or internet) and `edit_together_play` (Play together pressed), on top of the Practice together counters of the session itself.

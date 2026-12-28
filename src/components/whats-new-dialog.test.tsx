@@ -95,6 +95,11 @@ describe("WhatsNewDialog", () => {
       expect(whatsNewImage("stacked-tracks-any")).toBe(homeImage("Open, play and practice"));
     });
 
+    it("uses the Edit together hero for Edit together (#281)", () => {
+      expect(whatsNewImage("edit-together")).toMatch(/edit-together/);
+      expect(whatsNewImage("edit-together")).not.toBe(homeImage("Practice together"));
+    });
+
     it("uses the Export stems logo for the stem export", () => {
       expect(whatsNewImage("stem-export")).toBeTruthy();
       expect(whatsNewImage("stem-export")).not.toBe(homeImage("Stem separation"));

@@ -104,7 +104,7 @@ test.describe("slur, chord tie and stems (#273)", () => {
 
     await restart(app, path);
     await openSong(app, path);
-    await app.getByRole("button", { name: "Edit" }).click();
+    await app.getByRole("button", { name: "Edit", exact: true }).click();
     await expect(sidebar(app)).toBeVisible();
     await waitForAnimations(app);
     await scoreRegion(app).focus();

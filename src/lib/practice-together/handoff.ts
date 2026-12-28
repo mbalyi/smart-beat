@@ -1,3 +1,4 @@
+import type { TogetherKind } from "@/lib/practice-together/protocol";
 import type { QualityChoice } from "@/lib/practice-together/quality-presets";
 import type { PeerTransport } from "@/lib/practice-together/transport";
 
@@ -14,6 +15,8 @@ export interface Handoff {
   /** The score fingerprint of the tab it is for. */
   key: string;
   quality: QualityChoice;
+  /** What the session is for (#281): the new tab's session is the same kind from the start. */
+  mode?: TogetherKind;
 }
 
 /** A handoff nobody takes within this time is dropped (and its connection closed). */

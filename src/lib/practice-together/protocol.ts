@@ -21,7 +21,20 @@ export const CAPABILITIES = [
   "halt",
   /** A view-only guest may ask the host for edit access, and the host answers (#274). */
   "ask-edit",
+  /** Edit together (#281): a co-writing session, where each player plays on their own too. */
+  "cowrite",
 ] as const;
+
+/**
+ * What a session is for (#281). `practice`: Practice together, the host starts and stops for
+ * everyone. `cowrite`: Edit together, everyone edits and plays on their own, and anyone can start
+ * a "Play together" for all. The host's kind is the session's.
+ */
+export type TogetherKind = "practice" | "cowrite";
+
+const KINDS: readonly string[] = ["practice", "cowrite"];
+const isKind = (value: unknown): value is TogetherKind =>
+  typeof value === "string" && KINDS.includes(value);
 
 /** One piece of a shared tab is this many bytes (about 11 K characters as base64, under a frame). */
 export const TAB_CHUNK_BYTES = 8 * 1024;
@@ -103,6 +116,8 @@ export type Message =
        * comes back by it (and turns a banned one away). Never leaves the two apps.
        */
       guest?: string;
+      /** The kind of session the guest asked for (an older app says none: Practice together). */
+      mode?: TogetherKind;
     }
   | {
       type: "welcome";
@@ -111,6 +126,8 @@ export type Message =
       name: string;
       /** What the host's app can do (a guest shares audio lanes only with a host that can). */
       caps?: string[];
+      /** The host's kind of session, which the guest takes (none: Practice together). */
+      mode?: TogetherKind;
     }
   | { type: "refuse"; reason: RefuseReason }
   | { type: "ping"; id: number; t0: number }
@@ -227,7 +244,15 @@ export interface Presence {
   line?: number;
 }
 
-export type RefuseReason = "version" | "score" | "declined" | "busy" | "full" | "banned";
+export type RefuseReason =
+  | "version"
+  | "score"
+  | "declined"
+  | "busy"
+  | "full"
+  | "banned"
+  /** An Edit together host and a guest whose app does not know Edit together (#281). */
+  | "cowrite";
 
 /** What a host says in its goodbye when it removes a guest. */
 export type DismissReason = "kicked" | "banned";
@@ -362,7 +387,8 @@ function validMessage(m: unknown): m is Message {
         (score.origin === undefined || isNumber(score.origin)) &&
         (m.session === undefined || isString(m.session)) &&
         (m.resume === undefined || typeof m.resume === "boolean") &&
-        (m.guest === undefined || (isString(m.guest) && m.guest.length <= 64))
+        (m.guest === undefined || (isString(m.guest) && m.guest.length <= 64)) &&
+        (m.mode === undefined || isKind(m.mode))
       );
     }
     case "welcome":
@@ -370,7 +396,8 @@ function validMessage(m: unknown): m is Message {
         isString(m.session) &&
         isNumber(m.version) &&
         isString(m.name) &&
-        (m.caps === undefined || (Array.isArray(m.caps) && m.caps.every(isString)))
+        (m.caps === undefined || (Array.isArray(m.caps) && m.caps.every(isString))) &&
+        (m.mode === undefined || isKind(m.mode))
       );
     case "refuse":
       return isString(m.reason);

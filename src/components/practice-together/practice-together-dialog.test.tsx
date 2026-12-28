@@ -159,7 +159,7 @@ describe("PracticeTogetherDialog: choosing", () => {
     expect(join).toBeDisabled();
     await user.type(screen.getByLabelText("Room code"), "abcd-efgh-jkmn-pqrs-tvwx");
     await user.click(join);
-    expect(t.join).toHaveBeenCalledExactlyOnceWith("lan", "ABCD-EFGH-JKMN-PQRS-TVWX");
+    expect(t.join).toHaveBeenCalledExactlyOnceWith("lan", "ABCD-EFGH-JKMN-PQRS-TVWX", "practice");
   });
 
   it("remembers the name as it is typed", async () => {
@@ -219,7 +219,7 @@ describe("PracticeTogetherDialog: the room code (#270)", () => {
     await user.type(field, "abcdefgh");
     expect(field).toHaveValue("ABCD-EFGH");
     await user.click(join);
-    expect(t.join).toHaveBeenCalledExactlyOnceWith("internet", "ABCD-EFGH");
+    expect(t.join).toHaveBeenCalledExactlyOnceWith("internet", "ABCD-EFGH", "practice");
     expect(screen.queryByTestId("code-problem")).toBeNull();
   });
 
@@ -230,7 +230,7 @@ describe("PracticeTogetherDialog: the room code (#270)", () => {
     await user.paste("abcd efgh\u2013jkmn\u2014pqrs tvwx");
     expect(field).toHaveValue("ABCD-EFGH-JKMN-PQRS-TVWX");
     await user.click(join);
-    expect(t.join).toHaveBeenCalledExactlyOnceWith("lan", "ABCD-EFGH-JKMN-PQRS-TVWX");
+    expect(t.join).toHaveBeenCalledExactlyOnceWith("lan", "ABCD-EFGH-JKMN-PQRS-TVWX", "practice");
   });
 
   it("keeps an already hyphenated code as it is", async () => {
@@ -292,7 +292,7 @@ describe("PracticeTogetherDialog: the room code (#270)", () => {
     expect(screen.getByRole("radio", { name: "Over the internet" })).toBeChecked();
     expect(screen.queryByRole("alert")).toBeNull();
     await user.click(join);
-    expect(t.join).toHaveBeenCalledExactlyOnceWith("internet", "ABCD-EFGH");
+    expect(t.join).toHaveBeenCalledExactlyOnceWith("internet", "ABCD-EFGH", "practice");
   });
 
   it("offers to switch back to the same network for a 20-character code", async () => {
@@ -1047,5 +1047,112 @@ describe("TogetherButton", () => {
     renderWithProviders(<TogetherButton state={session()} onOpen={vi.fn()} />);
     expect(screen.getByTestId("together-chip")).toHaveAttribute("data-phase", "synchronized");
     expect(screen.queryByTestId("together-button")).not.toBeInTheDocument();
+  });
+});
+
+describe("PracticeTogetherDialog: Edit together (#281)", () => {
+  function renderCowrite(t: PracticeTogether, initialMode: "host" | "join" = "host") {
+    return renderWithProviders(
+      <PracticeTogetherDialog
+        open
+        onOpenChange={vi.fn()}
+        together={t}
+        kind="cowrite"
+        initialMode={initialMode}
+      />,
+    );
+  }
+
+  it("is titled Edit together, with its own logo, hero and steps", () => {
+    renderCowrite(together());
+    const dialog = screen.getByRole("dialog", { name: "Edit together" });
+    expect(dialog).toHaveAttribute("data-mode", "cowrite");
+    expect(within(dialog).getByTestId("together-logo").getAttribute("src")).toMatch(
+      /edit-together/,
+    );
+    expect(dialog.querySelector('[data-hero="edit-together"]')).not.toBeNull();
+    expect(within(dialog).getAllByRole("listitem").at(-1)).toHaveTextContent("Edit together");
+    expect(screen.getByTestId("mode-hint")).toHaveTextContent("Everyone can edit it");
+  });
+
+  it("hosts an Edit together session", async () => {
+    const t = together();
+    const { user } = renderCowrite(t);
+    await user.click(screen.getByRole("button", { name: "Start a session" }));
+    expect(t.host).toHaveBeenCalledExactlyOnceWith("lan", "cowrite");
+  });
+
+  it("joins expecting Edit together, so the guest is told when the host's session is not", async () => {
+    const t = together();
+    const { user } = renderCowrite(t, "join");
+    await user.type(screen.getByLabelText("Room code"), "abcd-efgh-jkmn-pqrs-tvwx");
+    await user.click(screen.getByRole("button", { name: "Join the session" }));
+    expect(t.join).toHaveBeenCalledExactlyOnceWith("lan", "ABCD-EFGH-JKMN-PQRS-TVWX", "cowrite");
+  });
+
+  it("shows a running session's own kind: a guest let in to Edit together sees it", () => {
+    renderDialog(
+      together({
+        mode: "cowrite",
+        state: session({ role: "guest", peers: undefined }),
+        edit: { ...NO_SHARED_EDITING, live: true, editable: true },
+      }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Edit together" });
+    expect(within(dialog).getByTestId("session-kind")).toHaveTextContent(
+      "This is an Edit together session.",
+    );
+    expect(within(dialog).getByTestId("transport-hint")).toHaveTextContent(
+      "Play in the toolbar plays only on your computer",
+    );
+    expect(within(dialog).getByTestId("guest-edit-status")).toHaveTextContent(
+      "You can edit the tab",
+    );
+  });
+
+  it("tells the host that players join able to edit, and still offers View per player", () => {
+    renderDialog(
+      together({
+        mode: "cowrite",
+        state: session(),
+        edit: {
+          ...NO_SHARED_EDITING,
+          live: true,
+          guests: [{ id: "ann", name: "Bass laptop", live: true, canEdit: true, granted: true }],
+        },
+      }),
+    );
+    expect(screen.getByTestId("allow-everyone")).toHaveTextContent(
+      "Players join able to edit: set any of them to View",
+    );
+    expect(screen.getByRole("radio", { name: "Bass laptop can edit" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Bass laptop can view" })).toBeInTheDocument();
+  });
+
+  it("has no accessibility violations, choosing or in the session", async () => {
+    const { unmount } = renderCowrite(together());
+    await expectNoA11yViolations(screen.getByRole("dialog"));
+    unmount();
+    renderDialog(together({ mode: "cowrite", state: session() }));
+    await expectNoA11yViolations(screen.getByRole("dialog"));
+  });
+});
+
+describe("TogetherButton: Edit together (#281)", () => {
+  it("is its own toolbar button without a session, and the chip names the session's kind", async () => {
+    const onOpen = vi.fn();
+    const { user, rerender } = renderWithProviders(
+      <TogetherButton state={null} mode="cowrite" onOpen={onOpen} />,
+    );
+    const button = screen.getByRole("button", { name: "Edit together" });
+    expect(button).toHaveAttribute("data-tour", "edit-together");
+    await user.click(button);
+    expect(onOpen).toHaveBeenCalledOnce();
+    rerender(
+      <TogetherButton state={session({ mode: "cowrite" })} mode="cowrite" onOpen={onOpen} />,
+    );
+    expect(screen.getByTestId("together-chip")).toHaveAccessibleName(
+      /^Edit together: synchronized with Bass laptop/,
+    );
   });
 });

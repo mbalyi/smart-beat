@@ -1,9 +1,10 @@
-import { UsersIcon } from "lucide-react";
+import { PencilRulerIcon, UsersIcon } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tip } from "@/components/ui/tip";
 import { errorText, type SyncQuality } from "@/lib/practice-together/clock-sync";
+import type { TogetherKind } from "@/lib/practice-together/protocol";
 import type { SessionState } from "@/lib/practice-together/session";
 import { cn } from "@/lib/utils";
 
@@ -40,13 +41,32 @@ export function TogetherButton({
   state,
   onOpen,
   files,
+  mode = "practice",
 }: {
   state: SessionState | null;
   onOpen: () => void;
   files?: FilesProgress;
+  /** Edit together's own button (#281); a running session shows its chip either way. */
+  mode?: TogetherKind;
 }) {
   if (state && state.phase !== "closed") {
     return <TogetherChip state={state} onOpen={onOpen} files={files} />;
+  }
+  if (mode === "cowrite") {
+    return (
+      <Tip label="Edit together">
+        <Button
+          variant="outline"
+          size="icon-sm"
+          aria-label="Edit together"
+          data-tour="edit-together"
+          data-testid="edit-together-button"
+          onClick={onOpen}
+        >
+          <PencilRulerIcon aria-hidden="true" />
+        </Button>
+      </Tip>
+    );
   }
   return (
     <Tip label="Practice together">
@@ -77,13 +97,14 @@ export function TogetherChip({
   if (!state || state.phase === "closed") return null;
   const quality = state.role === "host" ? peerQuality(state) : state.quality;
   const synced = state.phase === "synchronized";
+  const name = state.mode === "cowrite" ? "Edit together" : "Practice together";
   const label = synced
-    ? `Practice together: synchronized with ${state.peerName ?? "the other player"}, ${errorText(quality)}, ${WORDS[quality.bucket]}`
+    ? `${name}: synchronized with ${state.peerName ?? "the other player"}, ${errorText(quality)}, ${WORDS[quality.bucket]}`
     : state.phase === "reconnecting"
-      ? "Practice together: connection lost, reconnecting"
+      ? `${name}: connection lost, reconnecting`
       : state.phase === "failed"
-        ? "Practice together: the session ended"
-        : "Practice together: connecting";
+        ? `${name}: the session ended`
+        : `${name}: connecting`;
   const filesText = files ? filesLabel(files) : null;
   return (
     <button
@@ -94,9 +115,14 @@ export function TogetherChip({
       data-tour="practice-together"
       data-testid="together-chip"
       data-phase={state.phase}
+      data-mode={state.mode ?? "practice"}
       className="inline-flex h-7 items-center gap-1.5 rounded-lg border bg-card px-2 text-xs font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
     >
-      <UsersIcon aria-hidden="true" className="size-3.5" />
+      {state.mode === "cowrite" ? (
+        <PencilRulerIcon aria-hidden="true" className="size-3.5" />
+      ) : (
+        <UsersIcon aria-hidden="true" className="size-3.5" />
+      )}
       <span aria-hidden="true" className={cn("size-2 rounded-full", chipDot(state, quality))} />
       <span aria-hidden="true" className="tabular-nums max-xl:sr-only">
         {synced ? errorText(quality) : state.phase === "failed" ? "Ended" : "…"}

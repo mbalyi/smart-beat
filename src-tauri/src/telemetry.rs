@@ -175,6 +175,14 @@ pub enum Event {
     PracticeTogetherProblem,
     /// The host's tab was sent to, or received from, the other player (#158); detail: the outcome.
     PracticeTogetherTab,
+    /// The Edit together dialog was opened (#281); detail: where from.
+    EditTogetherOpen,
+    /// An Edit together session was hosted (#281); detail: same network or internet.
+    EditTogetherHost,
+    /// An Edit together session was joined (#281); detail: same network or internet.
+    EditTogetherJoin,
+    /// Someone in an Edit together session pressed Play together (#281).
+    EditTogetherPlay,
 }
 
 impl Event {
@@ -247,6 +255,8 @@ impl Event {
                 "score", "version", "declined", "busy", "dropped", "poor", "late", "woke", "tab",
             ],
             Self::PracticeTogetherTab => &["sent", "received", "failed"],
+            Self::EditTogetherOpen => &["menu", "toolbar", "start"],
+            Self::EditTogetherHost | Self::EditTogetherJoin => &["lan", "internet"],
             _ => &[],
         }
     }
@@ -1048,6 +1058,10 @@ mod tests {
             "practice_together_length",
             "practice_together_problem",
             "practice_together_tab",
+            "edit_together_open",
+            "edit_together_host",
+            "edit_together_join",
+            "edit_together_play",
         ] {
             let event: Event = serde_json::from_value(serde_json::json!(name)).unwrap();
             t.record_on("2026-01-01", event, None).unwrap();
@@ -1750,6 +1764,10 @@ mod tests {
                 ],
             ),
             ("practice_together_tab", vec!["sent", "received", "failed"]),
+            ("edit_together_open", vec!["menu", "toolbar", "start"]),
+            ("edit_together_host", vec!["lan", "internet"]),
+            ("edit_together_join", vec!["lan", "internet"]),
+            ("edit_together_play", vec![]),
         ];
         for (name, details) in allowed {
             let event: Event = serde_json::from_value(serde_json::json!(name)).unwrap();

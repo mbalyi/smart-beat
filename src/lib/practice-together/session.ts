@@ -32,6 +32,7 @@ import {
   type RequestAction,
   type RefuseReason,
   type ScoreFingerprint,
+  type TogetherKind,
 } from "@/lib/practice-together/protocol";
 import {
   TabReceiver,
@@ -78,7 +79,9 @@ export type ProblemKind =
   | "full"
   | "not-synchronized"
   /** The tab could not be shared (the message says why). */
-  | "tab";
+  | "tab"
+  /** The host's session is an Edit together one, which this app does not know (#281). */
+  | "cowrite";
 
 /** Something the people in the session need to be told. */
 export interface Problem {
@@ -132,6 +135,11 @@ export interface SessionState {
   peers?: PeerInfo[];
   /** The host: whether new players can still join (a lost internet room cannot take more). */
   listening?: boolean;
+  /**
+   * What the session is for (#281): the host's choice, which a guest takes from its welcome
+   * (before it, what the guest asked for). None: Practice together.
+   */
+  mode?: TogetherKind;
 }
 
 /** What the app does with a command. All three run on this computer's clock. */
@@ -220,6 +228,11 @@ export interface SessionOptions {
   guest?: string;
   /** For a host: how long a guest that dropped out has to come back (default {@link RECONNECT_MS}). */
   reconnectMs?: number;
+  /**
+   * What the session is for (#281; default Practice together). A host's is the session's; a guest
+   * says what it asked for and takes the host's from the welcome.
+   */
+  mode?: TogetherKind;
 }
 
 /** A dropped connection is given this long to come back before the session ends. */
@@ -312,6 +325,8 @@ const describe = (kind: ProblemKind): string => {
       return "Wait until the clocks are in sync.";
     case "tab":
       return tabFailureText("failed");
+    case "cowrite":
+      return "This is an Edit together session. Update Smart Beat to join it.";
   }
 };
 
@@ -323,11 +338,18 @@ const fatalKinds: ProblemKind[] = [
   "kicked",
   "banned",
   "full",
+  "cowrite",
 ];
 
 export function problem(kind: ProblemKind): Problem {
   return { kind, message: describe(kind), fatal: fatalKinds.includes(kind) };
 }
+
+/**
+ * How an Edit together host turns away an app that cannot join it (#281). Apps without the
+ * "cowrite" capability do not know the "cowrite" reason, so they get "version", which they explain.
+ */
+export const OLD_APP_REFUSAL: RefuseReason = "version";
 
 /** Pause and Stop: they act at once, without a lead time or a "ready" (#258). */
 export function isHalt(action: Command["action"]): boolean {
@@ -447,6 +469,8 @@ export class Session {
   private readonly preparing = new Set<number>();
   /** Counts halts: a start that was being prepared when one came is not made. */
   private haltEpoch = 0;
+  /** What the session is for: a host's own, a guest's request until the host's welcome (#281). */
+  private mode: TogetherKind;
 
   constructor(options: SessionOptions) {
     this.role = options.role;
@@ -459,6 +483,7 @@ export class Session {
     this.guestId = options.guest;
     this.reconnectMs = options.reconnectMs ?? RECONNECT_MS;
     this.choice = options.quality ?? "auto";
+    this.mode = options.mode ?? "practice";
     this.state = {
       role: options.role,
       phase: options.role === "host" ? "waiting" : "syncing",
@@ -471,6 +496,7 @@ export class Session {
       problem: null,
       peer: null,
       transfer: null,
+      mode: this.mode,
     };
     this.unsubscribe.push(
       this.transport.onFrame((text) => this.receive(text)),
@@ -860,6 +886,8 @@ export class Session {
       ...(((this.resumeId !== undefined && !this.wasWelcomed) ||
         this.state.phase === "reconnecting") && { resume: true }),
       ...(this.guestId !== undefined && { guest: this.guestId }),
+      // Said only for Edit together: a Practice together hello stays what older hosts know.
+      ...(this.mode === "cowrite" && { mode: this.mode }),
     });
   }
 
@@ -960,6 +988,15 @@ export class Session {
     if (this.role === "guest") return this.checkScore();
     this.peerCaps = msg.caps;
     if (negotiate(PROTOCOL_VERSION, version) < 1) return this.refuse("version");
+    // Edit together needs an app that knows it (#281): each player plays on their own there, and
+    // an older app would follow the host's transport instead. Every app without the capability
+    // predates the "cowrite" reason and would show it as an empty error, so it is told what it can
+    // explain ("update both apps"). A guest that knows the reason shows "This is an Edit together
+    // session…" (see `describe`).
+    if (this.mode === "cowrite" && !msg.caps.includes("cowrite")) {
+      this.patch({ peerName: msg.name });
+      return this.refuse(OLD_APP_REFUSAL);
+    }
     this.version = negotiate(PROTOCOL_VERSION, version);
     if (this.wasWelcomed) {
       // The guest moved the live connection to the tab it received: welcome it again.
@@ -1004,6 +1041,7 @@ export class Session {
       version: this.version,
       name: this.name,
       caps: [...CAPABILITIES],
+      ...(this.mode === "cowrite" && { mode: this.mode }),
     });
     if (this.keepClock()) {
       this.patch({ peerName: name, phase: "synchronized", problem: null });
@@ -1038,6 +1076,9 @@ export class Session {
     this.wasWelcomed = true;
     this.version = negotiate(PROTOCOL_VERSION, msg.version);
     this.peerCaps = msg.caps ?? [];
+    // The host's kind of session is the session's (an older host says none: Practice together).
+    this.mode = msg.mode ?? "practice";
+    this.patch({ mode: this.mode });
     if (this.keepClock()) {
       this.patch({
         session: msg.session,

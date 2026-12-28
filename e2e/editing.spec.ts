@@ -152,7 +152,7 @@ test.describe("note entry and editing (#9)", () => {
 
   test("plays from the edit cursor, and only the selected beats (#228)", async ({ app }) => {
     await openSong(app);
-    await app.getByRole("button", { name: "Edit" }).click();
+    await app.getByRole("button", { name: "Edit", exact: true }).click();
     await waitForAnimations(app); // the palette slides in and moves the score
     await expect(scoreRegion(app)).toBeFocused();
     const bar = app.getByRole("spinbutton", { name: "Bar" });
@@ -182,7 +182,7 @@ test.describe("note entry and editing (#9)", () => {
 
   test("places the cursor by clicking a note in the score", async ({ app }) => {
     await openSong(app);
-    await app.getByRole("button", { name: "Edit" }).click();
+    await app.getByRole("button", { name: "Edit", exact: true }).click();
     await waitForAnimations(app); // the palette slides in and moves the score
     await expect(scoreRegion(app)).toBeFocused();
     const before = await tabNumbers(app);
@@ -219,7 +219,7 @@ test.describe("note entry and editing (#9)", () => {
         .first()
         .evaluate((el) => getComputedStyle(el).display !== "none");
 
-    await app.getByRole("button", { name: "Edit" }).click();
+    await app.getByRole("button", { name: "Edit", exact: true }).click();
     await waitForAnimations(app); // the palette slides in and moves the score
     await expect(score).toHaveAttribute("data-editing", "true");
     await expect(score).not.toHaveAttribute("data-playing");

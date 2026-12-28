@@ -63,7 +63,7 @@ test.describe("Shift selection (#92)", () => {
     app,
   }) => {
     await openSong(app);
-    await app.getByRole("button", { name: "Edit" }).click();
+    await app.getByRole("button", { name: "Edit", exact: true }).click();
     await waitForAnimations(app); // the palette slides in and moves the score
     const notes = await tabNoteCenters(app);
     await app.mouse.click(notes[1]!.x, notes[1]!.y);
@@ -107,7 +107,7 @@ test.describe("drag selection (#53)", () => {
     await expect(highlight(app)).not.toHaveCount(0);
 
     // The same beats are selected for editing.
-    await app.getByRole("button", { name: "Edit" }).click();
+    await app.getByRole("button", { name: "Edit", exact: true }).click();
     await expect(app.getByTestId("edit-selection")).not.toHaveCount(0);
     // One rectangle per system row, not one per beat: none sits on top of another.
     const rects = await app
@@ -134,7 +134,7 @@ test.describe("drag selection (#53)", () => {
 
   test("keeps the selection in edit mode, and a click elsewhere clears it", async ({ app }) => {
     await openSong(app);
-    await app.getByRole("button", { name: "Edit" }).click();
+    await app.getByRole("button", { name: "Edit", exact: true }).click();
     await waitForAnimations(app); // the palette slides in and moves the score
     const notes = await tabNoteCenters(app);
     await drag(app, notes[1]!, notes[6]!);

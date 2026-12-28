@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { DialogBody, DialogFooter } from "@/components/ui/dialog";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cloudItemName, providerLabel, providerOf } from "@/lib/cloud-items";
+import type { TogetherKind } from "@/lib/practice-together/protocol";
 import { baseName } from "@/lib/score/format";
 import { cn } from "@/lib/utils";
 
@@ -27,6 +28,8 @@ export type TogetherSource =
 
 const NEW_STEPS = ["Choose", "Pick a tab", "Connect", "Play together"] as const;
 const JOIN_STEPS = ["Choose", "Connect", "Play together"] as const;
+const COWRITE_NEW_STEPS = ["Choose", "Pick a tab", "Connect", "Edit together"] as const;
+const COWRITE_JOIN_STEPS = ["Choose", "Connect", "Edit together"] as const;
 
 /** How many recent songs are offered. */
 const RECENT_SHOWN = 8;
@@ -54,6 +57,7 @@ export function PracticeTogetherLauncher({
   recent,
   onStart,
   onJoin,
+  mode = "practice",
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -63,23 +67,34 @@ export function PracticeTogetherLauncher({
   onStart: (source: TogetherSource) => void;
   /** Join a session: the tab comes from the host. */
   onJoin: () => void;
+  /** Practice together, or Edit together (#281): the look and the words of the window. */
+  mode?: TogetherKind;
 }) {
-  const [mode, setMode] = useState<"host" | "join">("host");
+  const [choice, setChoice] = useState<"host" | "join">("host");
   const [page, setPage] = useState<"choose" | "pick">("choose");
-  const joining = mode === "join";
+  const joining = choice === "join";
+  const cowrite = mode === "cowrite";
   const close = () => {
     onOpenChange(false);
     setPage("choose");
-    setMode("host");
+    setChoice("host");
   };
+  const steps = cowrite
+    ? joining
+      ? COWRITE_JOIN_STEPS
+      : COWRITE_NEW_STEPS
+    : joining
+      ? JOIN_STEPS
+      : NEW_STEPS;
 
   return (
     <TogetherFrame
       open={open}
       onOpenChange={(next) => (next ? onOpenChange(true) : close())}
-      steps={joining ? JOIN_STEPS : NEW_STEPS}
+      steps={steps}
       step={page === "pick" ? 1 : 0}
       testId="practice-together-launcher"
+      mode={mode}
     >
       {page === "choose" ? (
         <>
@@ -91,8 +106,8 @@ export function PracticeTogetherLauncher({
                   variant="default"
                   spacing={2}
                   aria-label="What do you want to do?"
-                  value={mode}
-                  onValueChange={(value) => value && setMode(value as "host" | "join")}
+                  value={choice}
+                  onValueChange={(value) => value && setChoice(value as "host" | "join")}
                   className="flex-wrap gap-2"
                 >
                   <ToggleGroupItem value="host" className={CHOICE}>
@@ -107,7 +122,9 @@ export function PracticeTogetherLauncher({
                 <p className="text-sm text-muted-foreground">
                   {joining
                     ? "Someone else already started a session. You need its code; the tab comes from the host, so you do not need to have it."
-                    : "You host the session. Pick the tab you want to play together, then give the code to the other players."}
+                    : cowrite
+                      ? "You host the session. Pick the tab you want to write together, then give the code to the other players."
+                      : "You host the session. Pick the tab you want to play together, then give the code to the other players."}
                 </p>
               </div>
             </TogetherContent>
@@ -134,7 +151,9 @@ export function PracticeTogetherLauncher({
           <DialogBody className="px-6 pb-4 md:px-9">
             <TogetherContent>
               <div className={cn(CARD, "flex flex-col gap-3")}>
-                <h3 className="text-base font-semibold">Which tab do you want to play?</h3>
+                <h3 className="text-base font-semibold">
+                  {cowrite ? "Which tab do you want to write?" : "Which tab do you want to play?"}
+                </h3>
                 <div className="flex flex-wrap gap-2">
                   <Button
                     type="button"

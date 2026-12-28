@@ -90,7 +90,7 @@ test.describe("fretboard and keyboard (#8)", () => {
     });
     await app.getByRole("button", { name: "Pause" }).click();
 
-    await app.getByRole("button", { name: "Edit" }).click();
+    await app.getByRole("button", { name: "Edit", exact: true }).click();
     await expect(scoreRegion(app)).toBeFocused();
     await app.getByRole("button", { name: "A4", exact: true }).click();
     await expect.poll(() => editorStatus(app)).toMatch(/A4/);
@@ -101,7 +101,7 @@ test.describe("fretboard and keyboard (#8)", () => {
     await app.getByRole("combobox", { name: "Track" }).click();
     await app.getByRole("option", { name: "Drums" }).click();
     await app.getByRole("button", { name: "Drum pads" }).click();
-    await app.getByRole("button", { name: "Edit" }).click();
+    await app.getByRole("button", { name: "Edit", exact: true }).click();
 
     const pads = app.getByRole("group", { name: /^Drum pads/ });
     const crash = pads.getByRole("button", { name: "49 Crash high (hit)", exact: true });

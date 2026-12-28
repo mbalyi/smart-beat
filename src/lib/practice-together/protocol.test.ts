@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  CAPABILITIES,
   MAX_FRAME_CHARS,
   clampLoop,
   PROTOCOL_VERSION,
@@ -44,6 +45,18 @@ const messages: Message[] = [
   { type: "request", action: "play" },
   { type: "request", action: "seek", tick: 3840 },
   { type: "bye", reason: "left" },
+  // Edit together (#281): the kind of session in hello and welcome, and the refusal of an old app.
+  {
+    type: "hello",
+    name: "Ann",
+    role: "guest",
+    caps: ["transport", "cowrite"],
+    score: { key: "abc", bars: 32 },
+    mode: "cowrite",
+  },
+  { type: "welcome", session: "K7P4", version: 1, name: "Host", mode: "cowrite" },
+  { type: "welcome", session: "K7P4", version: 1, name: "Host", mode: "practice" },
+  { type: "refuse", reason: "cowrite" },
 ];
 
 describe("protocol", () => {
@@ -64,8 +77,15 @@ describe("protocol", () => {
     '{"v":1,"n":null,"msg":{"type":"bye","reason":"x"}}',
     '{"v":1,"n":1,"msg":{"type":"request","action":"settings"}}',
     '{"v":1,"n":1,"msg":{"type":"request","action":"play","tick":"3"}}',
+    '{"v":1,"n":1,"msg":{"type":"welcome","session":"s","version":1,"name":"H","mode":"jam"}}',
+    '{"v":1,"n":1,"msg":{"type":"welcome","session":"s","version":1,"name":"H","mode":1}}',
+    '{"v":1,"n":1,"msg":{"type":"hello","name":"A","role":"guest","caps":[],"score":{"key":"k","bars":1},"mode":"edit"}}',
   ])("drops a malformed frame: %s", (text) => {
     expect(decode(text)).toBeNull();
+  });
+
+  it("says it can join an Edit together session (#281)", () => {
+    expect(CAPABILITIES).toContain("cowrite");
   });
 
   it("drops an oversized frame", () => {

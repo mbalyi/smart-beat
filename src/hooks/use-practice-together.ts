@@ -14,6 +14,9 @@ import { useSharedEditing, type SharedEditing } from "@/hooks/use-shared-editing
 import { useTabSharing, type ReceivedScore } from "@/hooks/use-tab-sharing";
 import { putHandoff, takeHandoff } from "@/lib/practice-together/handoff";
 import {
+  cowriteHosted,
+  cowriteJoined,
+  groupPlayed,
   hosted,
   joined,
   handOverSessionAnalytics,
@@ -66,7 +69,7 @@ import {
   type QualityChoice,
 } from "@/lib/practice-together/quality-presets";
 import { hostOverInternet, joinOverInternet, rtcSupported } from "@/lib/practice-together/rtc";
-import { Session, type SessionState } from "@/lib/practice-together/session";
+import { Session, isHalt, type SessionState } from "@/lib/practice-together/session";
 import { EditInbox } from "@/lib/practice-together/shared-editing";
 import { SourceInbox, sourceReasonText } from "@/lib/practice-together/source-transfer";
 import { useSourceSync, type SourceSharing } from "@/hooks/use-source-sync";
@@ -75,6 +78,7 @@ import {
   clampLoop,
   type RequestAction,
   type ScoreFingerprint,
+  type TogetherKind,
 } from "@/lib/practice-together/protocol";
 import type { TabProgress } from "@/lib/practice-together/tab-transfer";
 import type { GuestAcceptor, PeerTransport } from "@/lib/practice-together/transport";
@@ -92,6 +96,20 @@ export type TogetherRequest =
   | { kind: "stop" }
   | { kind: "seekBar"; bar: number }
   | { kind: "playFromBar"; bar: number };
+
+/**
+ * What plays on this computer in an Edit together session (#281): a "Play together" that everyone
+ * started at once, the player's own solo playback, or nothing.
+ */
+export type TogetherPlayback = "group" | "solo" | null;
+
+/** Edit together's "Play together" controls (#281): they start and stop everyone in the session. */
+export interface GroupTransport {
+  /** Starts everyone from this player's position, with the host's speed, loop and metronome. */
+  play(): void;
+  pause(): void;
+  stop(): void;
+}
 
 /** The player as this hook needs it (a `ScorePlayer`). */
 export interface TogetherPlayer extends TransportPlayer {
@@ -126,8 +144,13 @@ export interface PracticeTogether {
    * app is older, or the tab is not up to date yet (#216). Otherwise a guest edits along.
    */
   readOnly?: boolean;
-  /** This app is a guest in a session: the host sets the speed, loop, metronome and count-in. */
+  /** This app is a guest in a session. */
   isGuest?: boolean;
+  /**
+   * The host sets the speed, loop, metronome and count-in here: a Practice together guest. In Edit
+   * together everyone keeps their own (#281).
+   */
+  settingsLocked?: boolean;
   /** Editing the tab together (#216): the host's switch, the other players' cursors. */
   edit: SharedEditing;
   /** The audio files of the shared lanes: what is on its way, and the setting of what is needed. */
@@ -141,10 +164,24 @@ export interface PracticeTogether {
   tabsInSession?: number;
   /** The host brings this tab into the live session from another tab (it plays from here). */
   addToSession?(): Promise<void>;
+  /**
+   * What the session is for (#281): Practice together, or Edit together. Null without a session.
+   * A guest takes the host's kind once it is let in.
+   */
+  mode?: TogetherKind | null;
+  /** Edit together: what plays here now (a Play together, solo playback, or nothing). */
+  playback?: TogetherPlayback;
+  /** Edit together: the "Play together" controls (null outside an Edit together session). */
+  group?: GroupTransport | null;
   setName(name: string): void;
   setQuality(choice: QualityChoice): void;
-  host(kind: ConnectionKind): Promise<void>;
-  join(kind: ConnectionKind, code: string): Promise<void>;
+  /** Hosts a session; `mode` is what it is for (default Practice together). */
+  host(kind: ConnectionKind, mode?: TogetherKind): Promise<void>;
+  /**
+   * Joins a session. `mode` is what the guest expects; the host's kind wins, and the guest is told
+   * when it is another one.
+   */
+  join(kind: ConnectionKind, code: string, mode?: TogetherKind): Promise<void>;
   /** Joins the session this app was last in again (after a drop, or when its battery ran out). */
   rejoin(): Promise<void>;
   leave(): void;
@@ -385,9 +422,20 @@ export function usePracticeTogether({
 
   /** Whether this tab's player plays (the session measures nothing meanwhile, #258). */
   const playingRef = useRef(false);
+  /**
+   * Edit together (#281): the Play together that is about to start here (its command id), so the
+   * playback it starts is known as the group's, not this player's solo playback.
+   */
+  const groupStart = useRef<number | null>(null);
+  const [playback, setPlayback] = useState<TogetherPlayback>(null);
+  const playbackRef = useRef<TogetherPlayback>(null);
   const setPlaying = useCallback((on: boolean) => {
     playingRef.current = on;
     sessionRef.current?.setPlaying(on);
+    const next: TogetherPlayback = on ? (groupStart.current !== null ? "group" : "solo") : null;
+    if (on) groupStart.current = null;
+    playbackRef.current = next;
+    setPlayback(next);
   }, []);
 
   /** The host's last command to the guests, while it is still going out. */
@@ -500,9 +548,17 @@ export function usePracticeTogether({
       // Letting go of the connection is not the session ending: do not tell the registry.
       detachSubs.current?.();
       detachSubs.current = null;
+      const mode = session.snapshot.mode;
       const { transport, session: sessionId, peerName } = session.release();
       liveSuspend({ hostCode: null, approvals: [] });
-      putHandoff({ transport, session: sessionId, peerName, key, quality: qualityRef.current });
+      putHandoff({
+        transport,
+        session: sessionId,
+        peerName,
+        key,
+        quality: qualityRef.current,
+        mode,
+      });
       clearLocal();
     },
     [qualityRef, clearLocal],
@@ -555,6 +611,15 @@ export function usePracticeTogether({
       const player = playerRef.current;
       if (!player) return;
       const playing = player.isPlaying();
+      // Edit together (#281): a guest pressed Play together, Pause or Stop. It is for everyone,
+      // whatever plays on the host's own computer (a Play together stops its solo playback).
+      if (sessionRef.current?.snapshot.mode === "cowrite") {
+        if (action === "play") startFor("play", tick ?? player.getTick());
+        else if (action === "pause") startFor("pause", player.getTick());
+        else if (action === "stop") startFor("stop", 0);
+        // A position is each player's own: nobody moves the others.
+        return;
+      }
       switch (action) {
         case "play":
           if (!playing) startFor("play", tick ?? player.getTick());
@@ -631,10 +696,38 @@ export function usePracticeTogether({
         }
       },
     });
+    /** Edit together (#281): every player plays on their own, and Play together is for all. */
+    const cowrite = () => sessionRef.current?.snapshot.mode === "cowrite";
     const hooks = {
       ...shared.hooks,
+      prepare: (cmd: Parameters<typeof shared.hooks.prepare>[0]) => {
+        // A Play together stops solo playback first, so everyone starts from the same place.
+        if (cowrite() && cmd.action === "play") {
+          const player = playerRef.current;
+          if (player?.isPlaying()) player.pause();
+        }
+        return shared.hooks.prepare(cmd);
+      },
       schedule: (cmd: Parameters<typeof shared.hooks.schedule>[0], localAt: number) => {
         if (cmd.action === "play") sharedStart();
+        if (cowrite()) {
+          // Pause and Stop together end the Play together, not a player's own solo playback.
+          if (
+            isHalt(cmd.action) &&
+            playbackRef.current !== "group" &&
+            groupStart.current === null
+          ) {
+            return () => {};
+          }
+          if (cmd.action === "play") {
+            groupStart.current = cmd.id;
+            const cancel = shared.hooks.schedule(cmd, localAt);
+            return (abort?: boolean) => {
+              if (groupStart.current === cmd.id) groupStart.current = null;
+              cancel(abort);
+            };
+          }
+        }
         return shared.hooks.schedule(cmd, localAt);
       },
       tab: tabs.hooks,
@@ -681,6 +774,8 @@ export function usePracticeTogether({
             /** A guest taking over a live connection: the session it was welcomed to, and its tab. */
             takeOver?: { resume?: string; fingerprint: ScoreFingerprint };
           },
+      /** What the session is for (#281): a host's choice, a guest's expectation. */
+      mode: TogetherKind = "practice",
     ) => {
       const takeOver = target.role === "guest" ? target.takeOver : undefined;
       // A new session starts: nothing said in an earlier one is kept.
@@ -698,6 +793,7 @@ export function usePracticeTogether({
               score,
               quality: qualityRef.current,
               hooks,
+              mode,
             })
           : new Session({
               role: "guest",
@@ -708,6 +804,7 @@ export function usePracticeTogether({
               guest: guestId(),
               quality: qualityRef.current,
               hooks,
+              mode,
             });
       attach(session, shared);
       if (takeOver) liveResume(session, ownerRef.current, score.key, score.origin);
@@ -849,7 +946,7 @@ export function usePracticeTogether({
   }, [liveOn, liveRole, score, revision, tabs, id, originFor]);
 
   const host = useCallback(
-    async (kind: ConnectionKind) => {
+    async (kind: ConnectionKind, mode: TogetherKind = "practice") => {
       end();
       const attempt = attemptRef.current;
       // This click is what lets the page start sound later, when the other computer says Play.
@@ -862,15 +959,15 @@ export function usePracticeTogether({
           // The song was closed (or another session started) while connecting: let go of it.
           if (attemptRef.current !== attempt) return void acceptor.close();
           setHostCode({ kind, code: info.code, address: info.address, ...othersField(info) });
-          await open({ role: "host", acceptor });
-          hosted(kind);
+          await open({ role: "host", acceptor }, mode);
         } else {
           const { acceptor, code } = await hostOverInternet();
           if (attemptRef.current !== attempt) return void acceptor.close();
           setHostCode({ kind, code });
-          await open({ role: "host", acceptor });
-          hosted(kind);
+          await open({ role: "host", acceptor }, mode);
         }
+        hosted(kind);
+        if (mode === "cowrite") cowriteHosted(kind);
       } catch (e) {
         end();
         setupFailed(kind);
@@ -882,8 +979,17 @@ export function usePracticeTogether({
     [end, open, playerRef],
   );
 
+  /**
+   * What a guest that is joining expects (#281), and how it connects: once the host's welcome says
+   * what the session is, the guest is told if it is another kind (null: nothing to tell).
+   */
+  const expected = useRef<{
+    mode: TogetherKind | null;
+    kind: ConnectionKind;
+    again: boolean;
+  } | null>(null);
   const join = useCallback(
-    async (kind: ConnectionKind, code: string, again = false) => {
+    async (kind: ConnectionKind, code: string, again = false, mode?: TogetherKind) => {
       end();
       const attempt = attemptRef.current;
       // This click is what lets the page start sound later, when the other computer says Play.
@@ -894,11 +1000,13 @@ export function usePracticeTogether({
         if (kind === "lan") {
           const transport = await joinOnLan(code);
           if (attemptRef.current !== attempt) return void transport.close();
-          await open({ role: "guest", transport, link: "open" });
+          expected.current = { mode: mode ?? null, kind, again };
+          await open({ role: "guest", transport, link: "open" }, mode);
         } else {
           const transport = await joinOverInternet(code, undefined, guestId());
           if (attemptRef.current !== attempt) return void transport.close();
-          await open({ role: "guest", transport, link: "connecting" });
+          expected.current = { mode: mode ?? null, kind, again };
+          await open({ role: "guest", transport, link: "connecting" }, mode);
         }
         // Remembered so that a drop (or a dead battery) can be answered with one click.
         const last: LastSession = { kind, code, at: Date.now() };
@@ -969,12 +1077,15 @@ export function usePracticeTogether({
         bars: scoreRef.current.masterBars.length,
         origin: receivedOriginRef.current,
       };
-      void open({
-        role: "guest",
-        transport: handoff.transport,
-        link: "open",
-        takeOver: { resume: handoff.session ?? undefined, fingerprint },
-      }).catch(() => handoff.transport.close());
+      void open(
+        {
+          role: "guest",
+          transport: handoff.transport,
+          link: "open",
+          takeOver: { resume: handoff.session ?? undefined, fingerprint },
+        },
+        handoff.mode,
+      ).catch(() => handoff.transport.close());
     }, 0);
     return () => clearTimeout(timer);
   }, [receivedKey, open, tabs, revisionRef, scoreRef, receivedOriginRef]);
@@ -1038,7 +1149,14 @@ export function usePracticeTogether({
   }, [sources]);
   useEffect(() => {
     const session = sessionRef.current;
-    if (!session || session.role !== "host" || phase !== "synchronized") {
+    // Edit together (#281): everyone keeps their own speed, loop and metronome for solo playback;
+    // a Play together carries the host's.
+    if (
+      !session ||
+      session.role !== "host" ||
+      phase !== "synchronized" ||
+      session.snapshot.mode === "cowrite"
+    ) {
       lastShared.current = null;
       return;
     }
@@ -1064,6 +1182,30 @@ export function usePracticeTogether({
     lastProblem.current = key;
     if (problem && TOAST_KINDS.has(problem.kind)) toast.warning(problem.message);
   }, [problem]);
+
+  // A guest let in to another kind of session than it expected is told what this one is (#281),
+  // and an Edit together session joined is counted.
+  const sessionMode = state?.mode;
+  const welcomed = state?.role === "guest" && state.session !== null && state.peerName !== null;
+  useEffect(() => {
+    const wanted = expected.current;
+    if (!welcomed || !wanted || !sessionMode) return;
+    expected.current = null;
+    if (sessionMode === "cowrite" && !wanted.again) cowriteJoined(wanted.kind);
+    if (wanted.mode === null || wanted.mode === sessionMode) return;
+    if (sessionMode === "cowrite") {
+      toast.info("This is an Edit together session", {
+        description:
+          "Everyone can edit, and each of you plays on your own. Use Play together to listen together.",
+        id: "together-mode",
+      });
+    } else {
+      toast.info("This is a Practice together session", {
+        description: "The host starts and stops for everyone and sets who can edit.",
+        id: "together-mode",
+      });
+    }
+  }, [welcomed, sessionMode]);
 
   /**
    * Pause and Stop in a session act at once, in any phase (#258): the host stops everybody now; a
@@ -1094,6 +1236,20 @@ export function usePracticeTogether({
       // The session is on its way to this tab: nothing plays on its own meanwhile.
       // (The tab that holds the session still acts: the host's pause as its tab goes to the back
       // is what stops the guests before the session moves.)
+      // Edit together (#281): the transport plays only on this computer. While a Play together
+      // plays here, its own controls pause or stop it for everyone; Stop here stops it here only.
+      const liveMode = (sessionRef.current ?? liveSession())?.snapshot.mode;
+      if (liveMode === "cowrite") {
+        if (playbackRef.current === "group" && request.kind !== "stop") {
+          toast.info("Group playback is running", {
+            description:
+              "Use Pause or Stop in Play together to stop it for everyone, or Stop to stop it here.",
+            id: "together-group",
+          });
+          return true;
+        }
+        return false;
+      }
       const moving = liveSnapshot();
       if (moving.claiming && moving.ownerId !== id && moving.ids.includes(id)) return true;
       // A tab of the session that is not the one in play does not play on its own: the one that
@@ -1172,6 +1328,63 @@ export function usePracticeTogether({
     [playerRef, startFor, id, haltHere],
   );
 
+  /** Edit together (#281): Play together, Pause and Stop for everyone in the session. */
+  const groupPlay = useCallback(() => {
+    const session = sessionRef.current;
+    const player = playerRef.current;
+    if (!session || !player || session.snapshot.mode !== "cowrite") return;
+    if (session instanceof HostRoom) {
+      groupPlayed();
+      startFor("play", player.getTick());
+      return;
+    }
+    // Guests check their own files too: the host would hold the start back anyway.
+    if (!sourcesRef.current?.complete()) {
+      toastFilesMissing(sourcesRef.current);
+      return;
+    }
+    if (session.request("play", player.getTick())) groupPlayed();
+    else {
+      toast.info("Wait a moment: the computers are still syncing their clocks.", {
+        id: "together-start",
+      });
+    }
+  }, [playerRef, startFor]);
+  const groupHalt = useCallback(
+    (action: "pause" | "stop") => {
+      const session = sessionRef.current;
+      const player = playerRef.current;
+      if (!session || !player || session.snapshot.mode !== "cowrite") return;
+      if (session instanceof HostRoom) {
+        startFor(action, action === "stop" ? 0 : player.getTick());
+        return;
+      }
+      // At once here (a Play together on its way is called off), and the host stops the others.
+      session.cancelStarts();
+      if (playbackRef.current === "group") {
+        if (action === "stop") player.stop();
+        else player.pause();
+      }
+      session.request(action, action === "stop" ? 0 : undefined);
+    },
+    [playerRef, startFor],
+  );
+  const cowriteOn =
+    state?.mode === "cowrite" && state.phase !== "closed" && state.phase !== "failed";
+  const group = useMemo<GroupTransport | null>(
+    () =>
+      cowriteOn
+        ? { play: groupPlay, pause: () => groupHalt("pause"), stop: () => groupHalt("stop") }
+        : null,
+    [cowriteOn, groupPlay, groupHalt],
+  );
+  const liveModeHere =
+    state && state.phase !== "closed" && state.phase !== "failed"
+      ? (state.mode ?? "practice")
+      : live.live && includedHere
+        ? (liveSession()?.snapshot.mode ?? "practice")
+        : null;
+
   const elsewhere = useMemo(
     () =>
       live.live && !owns && live.role
@@ -1207,11 +1420,15 @@ export function usePracticeTogether({
       // host (the session's tab) along with the host, when the host allows it.
       readOnly: isGuestHere && !edit.editable,
       isGuest: isGuestHere,
+      settingsLocked: isGuestHere && liveModeHere !== "cowrite",
       edit,
       sources,
       elsewhere,
       tabsInSession: live.live ? live.ids.length : 0,
       addToSession,
+      mode: liveModeHere,
+      playback,
+      group,
       setName: (next: string) => {
         setNameState(next);
         try {
@@ -1227,7 +1444,8 @@ export function usePracticeTogether({
         sessionRef.current?.setQuality(choice);
       },
       host,
-      join: (kind: ConnectionKind, code: string) => join(kind, code),
+      join: (kind: ConnectionKind, code: string, mode?: TogetherKind) =>
+        join(kind, code, false, mode),
       rejoin,
       leave,
       syncTab,
@@ -1263,6 +1481,9 @@ export function usePracticeTogether({
       isGuestHere,
       edit,
       sources,
+      liveModeHere,
+      playback,
+      group,
     ],
   );
 }

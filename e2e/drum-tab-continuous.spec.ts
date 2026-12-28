@@ -128,7 +128,7 @@ test.describe("drum tab in the continuous layout (#228)", () => {
     expect(before, `bar ${BAR} has drums to edit around`).not.toEqual([]);
     expect(before).not.toContain(CRASH);
 
-    await app.getByRole("button", { name: "Edit" }).click();
+    await app.getByRole("button", { name: "Edit", exact: true }).click();
     await expect(app.getByRole("toolbar", { name: "Edit" })).toBeVisible();
     await waitForAnimations(app);
     await scoreRegion(app).focus();

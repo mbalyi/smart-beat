@@ -20,7 +20,8 @@ import { CloudLibraryDialog } from "@/components/cloud-library-dialog";
 import { CloudOpenDialog } from "@/components/cloud-open-dialog";
 import { SaveTargetDialog } from "@/components/save-target-dialog";
 import { listCloudAccounts, type CloudProvider } from "@/lib/cloud";
-import { opened as countTogetherOpened } from "@/lib/practice-together/analytics";
+import { cowriteOpened, opened as countTogetherOpened } from "@/lib/practice-together/analytics";
+import type { TogetherKind } from "@/lib/practice-together/protocol";
 import { setLiveShower } from "@/lib/practice-together/live";
 import { ShareProvider } from "@/providers/share-provider";
 import { toCloudDrives, type CloudDrive } from "@/lib/cloud-items";
@@ -125,6 +126,8 @@ export function App() {
   /** Practice together from the start screen: the first choice, and what the next shown tab does. */
   const [togetherLauncher, setTogetherLauncher] = useState(false);
   const [togetherIntent, setTogetherIntent] = useState<TogetherMode | null>(null);
+  /** Practice together, or Edit together (#281): what the launcher and its session are for. */
+  const [togetherKind, setTogetherKind] = useState<TogetherKind>("practice");
   const [dialog, setDialog] = useState<AppDialog | null>(null);
   const [returnFocusTo, setReturnFocusTo] = useState<HTMLElement | null>(null);
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
@@ -876,6 +879,7 @@ export function App() {
                     droppedAudio={s.id === song?.id ? droppedAudio : null}
                     fileDrag={s.id === song?.id ? fileDrag : null}
                     togetherIntent={s.id === song?.id ? togetherIntent : null}
+                    togetherIntentKind={togetherKind}
                     onTogetherIntentHandled={() => setTogetherIntent(null)}
                     onOpenSettings={(from) => showDialog("settings", from)}
                     onShowShortcuts={() => showDialog("shortcuts")}
@@ -909,6 +913,12 @@ export function App() {
                 onOpenStemBundle={openSavedStems ? () => setOpenStemsDialog(true) : undefined}
                 onPracticeTogether={() => {
                   countTogetherOpened("start");
+                  setTogetherKind("practice");
+                  setTogetherLauncher(true);
+                }}
+                onEditTogether={() => {
+                  cowriteOpened("start");
+                  setTogetherKind("cowrite");
                   setTogetherLauncher(true);
                 }}
                 onNewSong={startNewSong}
@@ -980,6 +990,7 @@ export function App() {
         recent={recent}
         onStart={startTogether}
         onJoin={joinTogether}
+        mode={togetherKind}
       />
       <AppDialogs
         open={dialog}

@@ -175,7 +175,7 @@ async function startEditing(app: Page, c: Case) {
     // The tracks of a new song start stacked in the continuous view: show only the clicked one.
     if ((await otherVisible.getAttribute("aria-pressed")) === "true") await otherVisible.click();
   }
-  if (c.song === "written") await app.getByRole("button", { name: "Edit" }).click();
+  if (c.song === "written") await app.getByRole("button", { name: "Edit", exact: true }).click();
   await expect(app.getByRole("toolbar", { name: "Edit" })).toBeVisible();
   await waitForAnimations(app);
   await scoreRegion(app).focus();

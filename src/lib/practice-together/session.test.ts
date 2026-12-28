@@ -683,3 +683,98 @@ describe("telling the app about changes", () => {
     expect(updates).toBe(0);
   });
 });
+
+describe("Edit together (#281)", () => {
+  /** What one end sent, decoded. */
+  function sentBy(transport: PeerTransport): Message[] {
+    const said: Message[] = [];
+    const send = transport.send.bind(transport);
+    transport.send = (text: string) => {
+      const frame = decode(text);
+      if (frame) said.push(frame.msg);
+      send(text);
+    };
+    return said;
+  }
+
+  it("says the kind in hello and welcome, and a guest takes the host's", async () => {
+    const pair = memoryPair({ up: 1, down: 1 });
+    const fromHost = sentBy(pair[0]);
+    const fromGuest = sentBy(pair[1]);
+    const host = side(pair[0], "host", { mode: "cowrite" });
+    const guest = side(pair[1], "guest", { mode: "cowrite", clockOffset: 7_000 });
+    expect(guest.session.snapshot.mode).toBe("cowrite");
+    host.session.start();
+    guest.session.start();
+    openPair(pair);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(fromGuest.find((m) => m.type === "hello")).toMatchObject({ mode: "cowrite" });
+    expect(fromHost.find((m) => m.type === "welcome")).toMatchObject({ mode: "cowrite" });
+    expect(host.session.snapshot.mode).toBe("cowrite");
+    expect(guest.session.snapshot.mode).toBe("cowrite");
+    expect(guest.session.snapshot.phase).toBe("synchronized");
+  });
+
+  it("a guest that joins an Edit together host with a Practice together code takes Edit together", async () => {
+    const { guest } = await connect(2, { clockOffset: 7_000 }, { mode: "cowrite" });
+    expect(guest.session.snapshot.phase).toBe("synchronized");
+    expect(guest.session.snapshot.mode).toBe("cowrite");
+  });
+
+  it("a Practice together session says no kind on the wire, as older apps expect", async () => {
+    const pair = memoryPair({ up: 1, down: 1 });
+    const fromHost = sentBy(pair[0]);
+    const fromGuest = sentBy(pair[1]);
+    const host = side(pair[0], "host");
+    const guest = side(pair[1], "guest", { mode: "cowrite" });
+    host.session.start();
+    guest.session.start();
+    openPair(pair);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(fromHost.find((m) => m.type === "welcome")).not.toHaveProperty("mode");
+    expect(fromGuest.find((m) => m.type === "hello")).toMatchObject({ mode: "cowrite" });
+    // An older host (no kind in its welcome) is Practice together.
+    expect(guest.session.snapshot.mode).toBe("practice");
+  });
+
+  it("an Edit together host turns away an app without the capability, before asking", async () => {
+    const pair = memoryPair({ up: 1, down: 1 });
+    const fromHost = sentBy(pair[0]);
+    const host = side(pair[0], "host", { mode: "cowrite" });
+    const asked = vi.fn(async () => true);
+    host.hooks.approve = asked;
+    host.session.start();
+    openPair(pair);
+    pair[1].send(
+      encode(
+        {
+          type: "hello",
+          name: "Old app",
+          role: "guest",
+          caps: ["transport", "tab", "edit", "lanes", "halt"],
+          score: SCORE,
+        },
+        1,
+      ),
+    );
+    await vi.advanceTimersByTimeAsync(100);
+    expect(fromHost).toContainEqual({ type: "refuse", reason: "version" });
+    expect(asked).not.toHaveBeenCalled();
+    expect(host.session.snapshot.phase).toBe("waiting");
+  });
+
+  it("a guest told that the session is Edit together explains it", async () => {
+    const pair = memoryPair({ up: 1, down: 1 });
+    const guest = side(pair[1], "guest");
+    guest.session.start();
+    openPair(pair);
+    pair[0].send(encode({ type: "refuse", reason: "cowrite" }, 1));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(guest.session.snapshot.phase).toBe("failed");
+    expect(guest.session.snapshot.problem).toEqual({
+      kind: "cowrite",
+      message: "This is an Edit together session. Update Smart Beat to join it.",
+      fatal: true,
+    });
+  });
+});

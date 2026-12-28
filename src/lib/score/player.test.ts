@@ -1738,6 +1738,24 @@ describe("ScorePlayer", () => {
       vi.useRealTimers();
     });
 
+    it("keeps playing through edits from the other players of an Edit together session (#281)", async () => {
+      const { player, api, mix, setPlaying } = await readySetup();
+      vi.useFakeTimers();
+      setPlaying(true);
+      // Someone else's edits arrive one after another while this player plays on its own.
+      for (let i = 0; i < 3; i++) {
+        player.refresh({ trackIndex: 0, view: { notation: "score-tab", rhythm: false }, mix });
+        vi.advanceTimersByTime(400);
+      }
+      // Nothing stops, pauses or starts the song again; the new music waits for the next pause.
+      expect(api.pause).not.toHaveBeenCalled();
+      expect(api.stop).not.toHaveBeenCalled();
+      expect(api.play).not.toHaveBeenCalled();
+      expect(api.playPause).not.toHaveBeenCalled();
+      expect(api.loadMidiForScore).not.toHaveBeenCalled();
+      vi.useRealTimers();
+    });
+
     it("makes the MIDI once for a burst of edits, and before playing", async () => {
       const { player, api, mix } = await readySetup();
       vi.useFakeTimers();

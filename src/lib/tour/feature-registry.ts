@@ -42,6 +42,13 @@ export const FEATURE_REGISTRY: readonly FeatureEntry[] = [
     since: "1.4.0",
   },
   {
+    id: "edit-together",
+    title: "Edit together",
+    summary:
+      "Write a tab with others in one session: everyone can edit at the same time (the host can still set someone to View), the toolbar's Play plays only on your own computer, and Play together starts all of you at once, with the host's speed, loop and metronome. Start it from Edit together on the start screen, in the toolbar or in Playback › Edit Together, and join it with a code like Practice together.",
+    since: "1.4.0",
+  },
+  {
     id: "practice-together-sync",
     title: "Practice together stays together",
     summary:

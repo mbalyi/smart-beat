@@ -9,6 +9,7 @@ import {
   LayersIcon,
   CompassIcon,
   PackageOpenIcon,
+  PencilRulerIcon,
   UsersIcon,
 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
@@ -61,6 +62,7 @@ export function Welcome({
   onOpenStemSong,
   onOpenStemBundle,
   onPracticeTogether,
+  onEditTogether,
   onNewSong,
   onShowShortcuts,
   recent = [],
@@ -82,6 +84,8 @@ export function Welcome({
   onOpenStemBundle?: () => void;
   /** Practice together: start a session on a tab or join one; the button is left out without it. */
   onPracticeTogether?: () => void;
+  /** Edit together (#281): the same, for writing a tab together; left out without it. */
+  onEditTogether?: () => void;
   onNewSong: () => void;
   onShowShortcuts: () => void;
   /** Recently used songs with their times, most recent first (#275). */
@@ -167,6 +171,18 @@ export function Welcome({
             >
               <UsersIcon data-icon="inline-start" />
               Practice together
+            </Button>
+          )}
+          {onEditTogether && (
+            <Button
+              size="lg"
+              variant="outline"
+              className={HERO_BUTTON}
+              onClick={onEditTogether}
+              data-testid="welcome-edit-together"
+            >
+              <PencilRulerIcon data-icon="inline-start" />
+              Edit together
             </Button>
           )}
           {onImportAudio && (

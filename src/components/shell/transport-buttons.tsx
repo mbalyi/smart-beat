@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { ControlTip } from "@/components/ui/tip";
 
 /** The words of the four jump buttons: a song jumps by bars, a set of stems by seconds. */
 export type TransportLabels = {
@@ -34,6 +35,7 @@ export function TransportButtons({
   onNext,
   onLast,
   playTitle,
+  playLocked,
 }: {
   ready: boolean;
   playing: boolean;
@@ -46,8 +48,29 @@ export function TransportButtons({
   onLast: () => void;
   /** The play button's tooltip when it differs from "Play" and "Pause" (a song shows its key). */
   playTitle?: { play: string; pause: string };
+  /** Why Play and Pause cannot be used now (Edit together's group playback runs, #281). */
+  playLocked?: string;
 }) {
   const off = !ready;
+  const play = (
+    <Button
+      size="icon-sm"
+      onClick={onPlayPause}
+      disabled={off || playLocked !== undefined}
+      aria-label={playing ? "Pause" : "Play"}
+      data-tour="play"
+      title={
+        playLocked
+          ? undefined
+          : playing
+            ? (playTitle?.pause ?? "Pause")
+            : (playTitle?.play ?? "Play")
+      }
+      className="rounded-full"
+    >
+      {playing ? <PauseIcon /> : <PlayIcon />}
+    </Button>
+  );
   return (
     <div className="flex items-center gap-1">
       <Button
@@ -71,17 +94,13 @@ export function TransportButtons({
       >
         <ChevronsLeftIcon />
       </Button>
-      <Button
-        size="icon-sm"
-        onClick={onPlayPause}
-        disabled={off}
-        aria-label={playing ? "Pause" : "Play"}
-        data-tour="play"
-        title={playing ? (playTitle?.pause ?? "Pause") : (playTitle?.play ?? "Play")}
-        className="rounded-full"
-      >
-        {playing ? <PauseIcon /> : <PlayIcon />}
-      </Button>
+      {playLocked ? (
+        <ControlTip label={playLocked} disabled>
+          {play}
+        </ControlTip>
+      ) : (
+        play
+      )}
       <Button
         variant="outline"
         size="icon-sm"

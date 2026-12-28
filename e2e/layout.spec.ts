@@ -26,7 +26,7 @@ test.describe("song layout (#35)", () => {
     app,
   }) => {
     await openSong(app);
-    await app.getByRole("button", { name: "Edit" }).click();
+    await app.getByRole("button", { name: "Edit", exact: true }).click();
     await settled(app.getByRole("complementary", { name: "Note palette" }));
 
     const palette = await app.getByRole("complementary", { name: "Note palette" }).boundingBox();
@@ -52,12 +52,12 @@ test.describe("song layout (#35)", () => {
     await expect(app.getByText(/Turn on edit mode/)).toHaveCount(0);
     const wide = (await scoreRegion(app).boundingBox())!.width;
 
-    await app.getByRole("button", { name: "Edit" }).click();
+    await app.getByRole("button", { name: "Edit", exact: true }).click();
     await settled(palette);
     const narrow = (await scoreRegion(app).boundingBox())!.width;
     expect(narrow).toBeLessThan(wide - 200);
 
-    await app.getByRole("button", { name: "Edit" }).click();
+    await app.getByRole("button", { name: "Edit", exact: true }).click();
     await expect(palette).toHaveCount(0);
     await expect
       .poll(async () => (await scoreRegion(app).boundingBox())!.width)

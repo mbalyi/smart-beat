@@ -106,7 +106,11 @@ export type TrackedEvent =
   | "practice_together_end"
   | "practice_together_length"
   | "practice_together_problem"
-  | "practice_together_tab";
+  | "practice_together_tab"
+  | "edit_together_open"
+  | "edit_together_host"
+  | "edit_together_join"
+  | "edit_together_play";
 
 /** File formats for open_file and export. */
 const FILE_FORMATS = [
@@ -237,6 +241,9 @@ const EVENT_DETAILS: Partial<Record<TrackedEvent, readonly string[]>> = {
     "tab",
   ],
   practice_together_tab: ["sent", "received", "failed"],
+  edit_together_open: ["menu", "toolbar", "start"],
+  edit_together_host: CONNECTIONS,
+  edit_together_join: CONNECTIONS,
 };
 
 /**

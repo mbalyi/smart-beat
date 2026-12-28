@@ -50,7 +50,7 @@ import {
 import { cn } from "@/lib/utils";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { ConnectionKind, PracticeTogether } from "@/hooks/use-practice-together";
-import { MAX_PLAYERS } from "@/lib/practice-together/protocol";
+import { MAX_PLAYERS, type TogetherKind } from "@/lib/practice-together/protocol";
 import {
   KIND_LABEL,
   caretAfter,
@@ -70,6 +70,7 @@ import {
 import type { PeerInfo } from "@/lib/practice-together/session";
 
 const STEPS = ["Choose", "Connect", "Play together"] as const;
+const COWRITE_STEPS = ["Choose", "Connect", "Edit together"] as const;
 
 /** Start a new session (share the open tab) or join one (the tab comes from the host). */
 export type TogetherMode = "host" | "join";
@@ -88,28 +89,37 @@ export function PracticeTogetherDialog({
   onOpenChange,
   together,
   initialMode = "host",
+  kind = "practice",
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   together: PracticeTogether;
   /** What the first choice starts on; "join" when the dialog was opened to join a session. */
   initialMode?: TogetherMode;
+  /**
+   * Practice together, or Edit together (#281): what a session started here is for. A running
+   * session shows its own kind (a guest takes the host's).
+   */
+  kind?: TogetherKind;
 }) {
   const step = stepOf(together);
   const ended = together.state?.phase === "closed" || together.state?.phase === "failed";
+  const mode = together.mode ?? kind;
   return (
     <TogetherFrame
       open={open}
       onOpenChange={onOpenChange}
-      steps={STEPS}
+      steps={mode === "cowrite" ? COWRITE_STEPS : STEPS}
       step={step}
       testId="practice-together-dialog"
+      mode={mode}
     >
       {(!together.state || ended) && (
         <ChooseStep
           together={together}
           ended={ended}
           initialMode={initialMode}
+          sessionKind={kind}
           onClose={() => onOpenChange(false)}
         />
       )}
@@ -146,11 +156,14 @@ function ChooseStep({
   together,
   ended,
   initialMode,
+  sessionKind,
   onClose,
 }: {
   together: PracticeTogether;
   ended: boolean;
   initialMode: TogetherMode;
+  /** What a session started or joined here is for (#281). */
+  sessionKind: TogetherKind;
   onClose: () => void;
 }) {
   const [mode, setMode] = useState<TogetherMode>(initialMode);
@@ -173,11 +186,15 @@ function ChooseStep({
       setConfirmEnd(true);
       return;
     }
-    if (mode === "host") return void together.host(kind);
+    if (mode === "host")
+      return void (sessionKind === "cowrite"
+        ? together.host(kind, "cowrite")
+        : together.host(kind));
     // A code of the wrong length is not sent: the person is told what is wrong (#270).
     const issue = codeProblem(kind, code);
     setCodeIssue(issue);
-    if (!issue) void together.join(kind, groupCode(code));
+    // The guest says what it came for: told so when the host's session is the other kind (#281).
+    if (!issue) void together.join(kind, groupCode(code), sessionKind);
   };
   const chooseKind = (next: ConnectionKind) => {
     setKind(next);
@@ -247,7 +264,9 @@ function ChooseStep({
             </ToggleGroup>
             <p className="text-sm text-muted-foreground" data-testid="mode-hint">
               {mode === "host"
-                ? "You host: up to nine other players get this tab from you if they do not have it yet, and you start and stop for all of you."
+                ? sessionKind === "cowrite"
+                  ? "You host: up to nine other players get this tab from you if they do not have it yet. Everyone can edit it, and each of you plays it on your own or all together."
+                  : "You host: up to nine other players get this tab from you if they do not have it yet, and you start and stop for all of you."
                 : "You join the host's session with its code. The tab comes from the host, so you do not need to have it."}
             </p>
             <ToggleGroup
@@ -766,6 +785,7 @@ function PlayStep({ together, onClose }: { together: PracticeTogether; onClose: 
   const editId = useId();
   const [confirm, setConfirm] = useState<{ peer: PeerInfo; how: "kick" | "ban" } | null>(null);
   const peers = isHost ? (state.peers ?? []) : [];
+  const cowrite = together.mode === "cowrite";
   return (
     <>
       <DialogBody className="px-6 pb-4 md:px-9">
@@ -878,8 +898,9 @@ function PlayStep({ together, onClose }: { together: PracticeTogether; onClose: 
                     Allow everyone to edit
                   </label>
                   <p id={`${editId}-hint`} className="text-sm text-muted-foreground">
-                    Players join view-only: set View or Edit for each of them above, or turn this on
-                    to let everyone edit. Turned off, each player has their own setting again.
+                    {cowrite
+                      ? "Players join able to edit: set any of them to View above, or turn this on to let everyone edit. Turned off, each player has their own setting again."
+                      : "Players join view-only: set View or Edit for each of them above, or turn this on to let everyone edit. Turned off, each player has their own setting again."}
                   </p>
                 </div>
                 <Switch
@@ -903,10 +924,17 @@ function PlayStep({ together, onClose }: { together: PracticeTogether; onClose: 
                     : "You follow the host's tab."}
               </p>
             )}
-            <p className="text-sm text-muted-foreground">
-              {isHost
-                ? "Press Play in the toolbar: all of you start together. Pause, Stop, speed, loop, metronome and count-in are shared. Your tracks, mute and solo stay your own."
-                : "Press Play or Stop in the toolbar: the host starts everyone at the same moment. The speed, loop, metronome and count-in follow the host. Your tracks, mute and solo stay your own."}
+            {cowrite && !isHost && (
+              <p className="text-sm font-semibold" data-testid="session-kind">
+                This is an Edit together session.
+              </p>
+            )}
+            <p className="text-sm text-muted-foreground" data-testid="transport-hint">
+              {cowrite
+                ? "Play in the toolbar plays only on your computer. Play together starts all of you at once, with the host's speed, loop and metronome; anyone can pause or stop it. Your tracks, mute and solo stay your own."
+                : isHost
+                  ? "Press Play in the toolbar: all of you start together. Pause, Stop, speed, loop, metronome and count-in are shared. Your tracks, mute and solo stay your own."
+                  : "Press Play or Stop in the toolbar: the host starts everyone at the same moment. The speed, loop, metronome and count-in follow the host. Your tracks, mute and solo stay your own."}
             </p>
           </div>
           <div className={cn(CARD, "flex flex-col gap-2")}>

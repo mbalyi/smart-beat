@@ -102,7 +102,7 @@ async function editDrumTab(
     .getByRole("radiogroup", { name: "Layout" })
     .getByRole("radio", { name: layout, exact: true })
     .click();
-  await app.getByRole("button", { name: "Edit" }).click();
+  await app.getByRole("button", { name: "Edit", exact: true }).click();
   await expect(app.getByRole("toolbar", { name: "Edit" })).toBeVisible();
   await waitForAnimations(app);
   await scoreRegion(app).focus();

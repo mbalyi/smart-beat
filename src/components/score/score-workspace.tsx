@@ -98,6 +98,7 @@ import {
   PracticeTogetherDialog,
   type TogetherMode,
 } from "@/components/practice-together/practice-together-dialog";
+import { GroupTransportControls } from "@/components/practice-together/group-transport";
 import { TogetherButton } from "@/components/practice-together/sync-quality";
 import { PracticeControls, SpeedTrainerDialog } from "@/components/score/practice-controls";
 import { FileMenu, ToolsMenu } from "@/components/score/song-menu";
@@ -152,7 +153,12 @@ import {
   type LaneToTabHost as LaneToTabOpener,
 } from "@/components/audio-lanes/lane-to-tab-context";
 import { usePracticeTogether } from "@/hooks/use-practice-together";
-import { opened as countTogetherOpened, type OpenedFrom } from "@/lib/practice-together/analytics";
+import {
+  cowriteOpened,
+  opened as countTogetherOpened,
+  type OpenedFrom,
+} from "@/lib/practice-together/analytics";
+import type { TogetherKind } from "@/lib/practice-together/protocol";
 import { useSessionEngine } from "@/hooks/use-session-engine";
 import type { ReceivedScore } from "@/hooks/use-tab-sharing";
 import { useSpaceToPlay } from "@/hooks/use-space-to-play";
@@ -559,6 +565,7 @@ export function ScoreWorkspace({
   droppedAudio = null,
   fileDrag = null,
   togetherIntent = null,
+  togetherIntentKind = "practice",
   onTogetherIntentHandled,
   onOpenSettings,
   onSetUpCloud,
@@ -599,6 +606,8 @@ export function ScoreWorkspace({
    * tab to join with): the dialog opens when the tab is shown.
    */
   togetherIntent?: TogetherMode | null;
+  /** What the session of `togetherIntent` is for: Practice together or Edit together (#281). */
+  togetherIntentKind?: TogetherKind;
   /** The intent was taken up. */
   onTogetherIntentHandled?: () => void;
   /** Opens the app's Settings (the tuner's audio input); focus comes back to `from`. */
@@ -1868,14 +1877,24 @@ export function ScoreWorkspace({
   const [togetherOpen, setTogetherOpen] = useState(false);
   /** What the dialog's first choice starts on (join when it was opened from the start screen). */
   const [togetherMode, setTogetherMode] = useState<TogetherMode>("host");
-  const openTogether = (mode: TogetherMode = "host", from?: OpenedFrom) => {
-    if (from) countTogetherOpened(from);
+  /** Practice together, or Edit together (#281): what a session started from the dialog is for. */
+  const [togetherKind, setTogetherKind] = useState<TogetherKind>("practice");
+  const openTogether = (
+    mode: TogetherMode = "host",
+    from?: OpenedFrom,
+    kind: TogetherKind = "practice",
+  ) => {
+    if (from) {
+      if (kind === "cowrite") cowriteOpened(from);
+      else countTogetherOpened(from);
+    }
     setTogetherMode(mode);
+    setTogetherKind(kind);
     setTogetherOpen(true);
   };
   const takeUpTogether = useEffectEvent(() => {
     if (togetherIntent === null) return;
-    openTogether(togetherIntent);
+    openTogether(togetherIntent, undefined, togetherIntentKind);
     onTogetherIntentHandled?.();
   });
   useEffect(() => {
@@ -1905,7 +1924,13 @@ export function ScoreWorkspace({
         "record-to-tab",
         "First time recording to tab? A short tour explains it.",
       );
-    if (togetherOpen) {
+    if (togetherOpen && togetherKind === "cowrite") {
+      showTip(
+        "edit-together",
+        null,
+        "Edit together: everyone can edit, the toolbar's Play plays only on your computer, and Play together starts all of you at once.",
+      );
+    } else if (togetherOpen) {
       showTip(
         "practice-together",
         null,
@@ -1920,6 +1945,7 @@ export function ScoreWorkspace({
     pedalboard.open,
     recording.dialogOpen,
     togetherOpen,
+    togetherKind,
   ]);
   const [recordDrop, setRecordDrop] = useState<DroppedTake | null>(null);
 
@@ -2067,8 +2093,9 @@ export function ScoreWorkspace({
   }, [active, badgesShown, togetherOpen]);
   useEffect(() => {
     practiceLocked.current = (action) => {
-      // A guest edits the tab along with the host, but the host sets how it is played.
-      if (!together.isGuest) return false;
+      // A guest edits the tab along with the host, but the host sets how it is played (in Edit
+      // together everyone keeps their own, #281).
+      if (!together.settingsLocked) return false;
       if (!GUEST_LOCKED_ACTIONS.has(action.type)) return false;
       toast.info("The host sets the speed, loop, metronome and count-in.", {
         description: "They follow the host while you are in the session.",
@@ -2076,7 +2103,7 @@ export function ScoreWorkspace({
       });
       return true;
     };
-  }, [together.isGuest]);
+  }, [together.settingsLocked]);
   // A guest that may not edit is told so, the same way wherever the edit was refused (#271).
   const readOnlyLive = together.edit.live;
   // A guest may ask the host for edit access from that toast, when the host's app takes requests (#274).
@@ -2195,6 +2222,8 @@ export function ScoreWorkspace({
     hiddenSessionRef.current = () => {
       const state = together.state;
       if (!state || state.phase === "closed" || state.phase === "failed") return false;
+      // Edit together (#281): every player plays on their own, so a hidden tab stops here only.
+      if (together.mode === "cowrite") return false;
       // The host's tab switch pauses every player; a guest's tab is the host's to start and stop.
       if (state.role === "host" && playing) together.intercept({ kind: "playPause" });
       return true;
@@ -2211,7 +2240,10 @@ export function ScoreWorkspace({
   const setTogetherPlaying = together.setPlaying;
   useEffect(() => setTogetherPlaying?.(playing), [playing, setTogetherPlaying]);
   useSessionEngine(sessionOn, audioEngine, setAudioEngine);
-  useEffect(() => playerRef.current?.setSeekLock(sessionOn), [sessionOn, playerEpoch]);
+  // In Edit together a click moves the cursor during solo playback too; only a Play together that
+  // runs keeps everyone at the same place (#281).
+  const seekLocked = sessionOn && (together.mode !== "cowrite" || together.playback === "group");
+  useEffect(() => playerRef.current?.setSeekLock(seekLocked), [seekLocked, playerEpoch]);
   // The player is rebuilt when the session switches the engine to the SoundFonts: the one that
   // plays now gets its audio ready too, not only the one that was there at the click.
   useEffect(() => {
@@ -3702,6 +3734,9 @@ export function ScoreWorkspace({
       case "practice-together":
         openTogether("host", "menu");
         break;
+      case "edit-together":
+        openTogether("host", "menu", "cowrite");
+        break;
       case "toggle-metronome":
         dispatchPractice({ type: "metronome", value: !practice.metronome });
         break;
@@ -3952,6 +3987,7 @@ export function ScoreWorkspace({
           bar={bar}
           barCount={score.masterBars.length}
           onPlayPause={playPause}
+          playLocked={together.playback === "group" ? "Group playback is running" : undefined}
           onStop={() => {
             if (together.intercept({ kind: "stop" })) return;
             trackUsage("stop");
@@ -3968,9 +4004,26 @@ export function ScoreWorkspace({
             <>
               <TogetherButton
                 state={together.state}
-                onOpen={() => openTogether("host", "toolbar")}
+                onOpen={() => openTogether("host", "toolbar", together.mode ?? "practice")}
                 files={filesProgress}
               />
+              {!sessionOn && (
+                <TogetherButton
+                  state={null}
+                  mode="cowrite"
+                  onOpen={() => openTogether("host", "toolbar", "cowrite")}
+                />
+              )}
+              {together.group && (
+                <GroupTransportControls
+                  group={together.group}
+                  playback={together.playback ?? null}
+                  disabled={!ready || together.state?.phase !== "synchronized"}
+                  disabledReason={
+                    ready ? "Wait until the clocks are in sync" : "The song is not ready yet"
+                  }
+                />
+              )}
               {badgesShown && (
                 <PlayerBadges players={remotePlayers} followingId={following} onFollow={follow} />
               )}
@@ -4485,6 +4538,7 @@ export function ScoreWorkspace({
           onOpenChange={setTogetherOpen}
           together={together}
           initialMode={togetherMode}
+          kind={togetherKind}
         />
         {isTauri() && (
           <LaneToTabDialog
