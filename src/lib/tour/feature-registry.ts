@@ -94,6 +94,13 @@ export const FEATURE_REGISTRY: readonly FeatureEntry[] = [
     since: "1.4.0",
   },
   {
+    id: "all-tracks-clipboard",
+    title: "Copy, cut and delete on all tracks",
+    summary:
+      "Right-click a selection for Copy all tracks, Cut all tracks and Delete all tracks: the same stretch of time on every track at once, hidden and drum tracks and both voices included. Paste puts each track's music back on its own track and adds bars at the end when needed; Cut and Delete leave rests, so every bar keeps its length, and one undo takes it back. Plain Copy, Cut and Delete still work on the one track.",
+    since: "1.4.0",
+  },
+  {
     id: "hybrid-lanes",
     title: "Audio tracks play with the SoundFonts",
     summary:

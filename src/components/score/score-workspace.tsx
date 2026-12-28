@@ -1986,8 +1986,11 @@ export function ScoreWorkspace({
     };
     // Every change of the music goes through the editor: a guest's copy refuses all of them.
     editor.blocked = () => editingBlocked.current();
+    // Notices the player should not miss, e.g. tracks skipped by an all-tracks paste (#278).
+    editor.notice = (message) => toast.info(message, { id: "editor-notice" });
     return () => {
       editor.blocked = null;
+      editor.notice = null;
     };
   }, [together.readOnly, together.edit.live, editor, blank]);
   // A session plays with the SoundFonts, and nobody moves the cursor with a click while its song
@@ -3406,6 +3409,13 @@ export function ScoreWorkspace({
       trackUsage("delete_selection");
       editor.deleteAtCursor();
     },
+    // The selection's time span on every track (#278).
+    onCopyAllTracks: () => editor.copyAllTracks(),
+    onCutAllTracks: () => editor.cutAllTracks(),
+    onDeleteAllTracks: () => {
+      trackUsage("delete_selection");
+      editor.deleteAllTracks();
+    },
     onInsertBarBefore: (at) => editor.insertBar("before", at),
     onInsertBarAfter: (at) => editor.insertBar("after", at),
     onCopyBar: (at) => editor.copyBar(at),
@@ -3887,6 +3897,14 @@ export function ScoreWorkspace({
               selection={selectedBars()}
               editing={editing}
               canPaste={editor.hasClipboard}
+              onSelectionMenu={() =>
+                score.tracks.length > 1 &&
+                tour.hint(
+                  "all-tracks-clipboard",
+                  null,
+                  "Copy all tracks, Cut all tracks and Delete all tracks work on the selected time of every track at once, hidden and drum tracks included.",
+                )
+              }
             >
               <ScoreView
                 viewportRef={viewportRef}

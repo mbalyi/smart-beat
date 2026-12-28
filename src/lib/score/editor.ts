@@ -15,10 +15,12 @@ import { model } from "@coderline/alphatab";
 
 import {
   sharedClipboard,
+  type AllTracksClip,
   type ClipboardContent,
   type CopiedBeat,
   type EditorClipboard,
 } from "@/lib/score/clipboard";
+import { beatsInWindow, beatStart, spanWindows, writeWindow } from "@/lib/score/all-tracks";
 import {
   beatTicks,
   fillDurations,
@@ -1172,6 +1174,9 @@ export class ScoreEditor {
    * change of the music goes through `run`, so nothing slips past it.
    */
   blocked: (() => boolean) | null = null;
+
+  /** Set by the app to show a notice the player should not miss (a toast), e.g. #278's skipped tracks. */
+  notice: ((message: string) => void) | null = null;
 
   /**
    * Runs an edit as one undo step: records `targets` before and after,
@@ -2816,6 +2821,10 @@ export class ScoreEditor {
   paste() {
     const clipboard = this.clipboard;
     if (!clipboard) return;
+    if (clipboard.allTracks) {
+      this.pasteAllTracks(clipboard.allTracks);
+      return;
+    }
     if (this._selection) {
       this.pasteOverSelection(clipboard, this._selection);
       return;
@@ -2887,6 +2896,182 @@ export class ScoreEditor {
       `Pasted ${count} ${count === 1 ? "beat" : "beats"} over the selection` +
         (added > 0 ? `, added ${added} ${added === 1 ? "bar" : "bars"}` : ""),
     );
+  }
+
+  // --- All tracks (#278) ------------------------------------------------------
+
+  /**
+   * The time span of the selection (or of the cursor's beat), measured on this track and voice:
+   * the bars it covers and the part of each, in ticks, that every track is cut at.
+   */
+  private allTracksSpan(): { bar: number; windows: ReturnType<typeof spanWindows> } | null {
+    const [start, end] = this._selection
+      ? selectionRange(this._selection)
+      : [this._cursor, this._cursor];
+    const voice = (bar: number) => this.staff.bars[bar]?.voices[this._cursor.voice];
+    const first = voice(start.bar);
+    const last = voice(end.bar);
+    if (!first || !last) return null;
+    const endBeat = last.beats[end.beat];
+    const endTick =
+      !endBeat || endBeat.isEmpty ? Infinity : beatStart(last, end.beat) + beatTicks(endBeat);
+    return {
+      bar: start.bar,
+      windows: spanWindows(start.bar, beatStart(first, start.beat), end.bar, endTick),
+    };
+  }
+
+  /** Runs `apply` as if `index` were the edited track (to convert beats for it). */
+  private onTrack<T>(index: number, apply: () => T): T {
+    const saved = this._cursor.track;
+    this._cursor.track = index;
+    try {
+      return apply();
+    } finally {
+      this._cursor.track = saved;
+    }
+  }
+
+  /**
+   * Copies the selected time span of every track (#278), hidden and drum tracks included, both
+   * voices of each. Plain {@link copy} stays the one for this track. Returns whether anything was
+   * copied.
+   */
+  copyAllTracks(record = true): boolean {
+    const span = this.allTracksSpan();
+    if (!span) return false;
+    let count = 0;
+    const tracks = this.score.tracks.map((source, index) => ({
+      track: index,
+      kind: trackKind(source),
+      voices: Array.from({ length: MAX_VOICES }, (_, voice) =>
+        span.windows.map((window, i) =>
+          beatsInWindow(source.staves[0]?.bars[span.bar + i]?.voices[voice], window).map((beat) => {
+            count++;
+            return {
+              beat: cloneBeat(beat),
+              pitches: beat.notes.map(pitchOf),
+              drums: beat.notes.map((note) => (note.isPercussion ? drumIdOf(note) : -1)),
+              track: source,
+            };
+          }),
+        ),
+      ),
+    }));
+    if (count === 0) return false;
+    const own = tracks[this._cursor.track]!.voices[this._cursor.voice] ?? [];
+    this.sharedClipboard.set({
+      kind: this.kind,
+      bars: own.filter((beats) => beats.length > 0),
+      allTracks: { bar: span.bar, windows: span.windows, tracks },
+    });
+    if (record) track("copy");
+    const bars = span.windows.length;
+    this._message = `Copied ${bars} ${bars === 1 ? "bar" : "bars"} of all ${tracks.length} tracks`;
+    this.emit("cursor");
+    return true;
+  }
+
+  /** Copies the selected span of every track, then leaves rests there (#278). */
+  cutAllTracks() {
+    if (!this.copyAllTracks(false)) return;
+    track("cut");
+    this.clearAllTracks("Cut all tracks");
+  }
+
+  /** Leaves rests over the selected span of every track (#278); bar timing stays as it was. */
+  deleteAllTracks() {
+    this.clearAllTracks("Delete all tracks");
+  }
+
+  /** Takes the notes out of every beat in the span, on every track and voice, as one undo step. */
+  private clearAllTracks(label: string) {
+    const span = this.allTracksSpan();
+    if (!span) return;
+    const beats = () =>
+      this.score.tracks.flatMap((t) =>
+        span.windows.flatMap((window, i) =>
+          (t.staves[0]?.bars[span.bar + i]?.voices ?? []).flatMap((voice) =>
+            beatsInWindow(voice, window),
+          ),
+        ),
+      );
+    if (beats().every((beat) => beat.notes.length === 0)) {
+      this.refuse("Nothing to remove on any track there");
+      return;
+    }
+    const last = span.bar + span.windows.length - 1;
+    this.run(
+      label,
+      () => masterBarContent(this.score, span.bar, last),
+      () => {
+        for (const beat of beats()) {
+          for (const note of [...beat.notes]) beat.removeNote(note);
+        }
+        this._cursor.pitch = null;
+      },
+      `${label === "Cut all tracks" ? "Cut" : "Deleted"} the notes of ${this.score.tracks.length} tracks, ` +
+        (span.windows.length === 1 ? `bar ${span.bar + 1}` : `bars ${span.bar + 1}–${last + 1}`),
+    );
+  }
+
+  /**
+   * Pastes an all-tracks clip (#278): each track's music goes back on the track with the same
+   * index, from the bar of the cursor (or the selection's first bar) on, at the same place in the
+   * bar it was copied from. Bars are added at the end of the song when needed. A song with fewer
+   * tracks gets the tracks it has; the notice says how many were skipped.
+   */
+  private pasteAllTracks(clip: AllTracksClip) {
+    const at = this._selection ? selectionRange(this._selection)[0].bar : this._cursor.bar;
+    const count = clip.windows.length;
+    const added = Math.max(0, at + count - this.score.masterBars.length);
+    const parts = clip.tracks.filter((part) => part.track < this.score.tracks.length);
+    const skipped = clip.tracks.length - parts.length;
+    const needsVoice = (part: (typeof parts)[number], voice: number) =>
+      part.voices[voice]?.some((beats) => beats.length > 0) ?? false;
+    const growing = parts
+      .filter((part) => needsVoice(part, 1))
+      .map((part) => this.score.tracks[part.track]!.staves[0]!)
+      .filter((staff) => staff.bars[0]!.voices.length < 2);
+    let pasted = false;
+    this.run(
+      "Paste",
+      () => [
+        ...this.structureTargets(),
+        ...masterBarContent(this.score, at, at + count - 1),
+        ...growing.flatMap((staff) => [...staffContent(staff)]),
+      ],
+      () => {
+        pasted = true;
+        for (let i = 0; i < added; i++) appendMasterBar(this.score);
+        for (const part of parts) {
+          const staff = this.score.tracks[part.track]!.staves[0]!;
+          this.onTrack(part.track, () => {
+            part.voices.forEach((bars, voice) => {
+              if (!needsVoice(part, voice)) return;
+              ensureVoices(staff, voice + 1);
+              bars.forEach((copied, i) => {
+                const target = staff.bars[at + i]?.voices[voice];
+                if (!target) return;
+                const beats = copied.map((c) => this.convertBeat(c, part.kind));
+                writeWindow(target, clip.windows[i]!, beats);
+              });
+            });
+          });
+        }
+        this.placeCursorInBar(at);
+      },
+      `Pasted ${count} ${count === 1 ? "bar" : "bars"} on ${parts.length} ${
+        parts.length === 1 ? "track" : "tracks"
+      }` + (added > 0 ? `, added ${added} ${added === 1 ? "bar" : "bars"}` : ""),
+    );
+    if (skipped > 0 && pasted) {
+      this.notice?.(
+        `Pasted ${parts.length} of ${clip.tracks.length} tracks: this song has only ${
+          this.score.tracks.length
+        }, so ${skipped} ${skipped === 1 ? "was" : "were"} skipped.`,
+      );
+    }
   }
 
   /** A fresh copy of a copied beat, adapted to this track: tab ↔ staff by pitch, drums only onto drums. */

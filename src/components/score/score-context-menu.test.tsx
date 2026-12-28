@@ -12,6 +12,7 @@ function setup(
     beatAt?: () => Beat | null;
     repeatCountAt?: () => number;
     selection?: SelectionBars | null;
+    onSelectionMenu?: () => void;
   } = {},
 ) {
   const actions = Object.fromEntries(
@@ -25,6 +26,9 @@ function setup(
       "onCopy",
       "onCut",
       "onDelete",
+      "onCopyAllTracks",
+      "onCutAllTracks",
+      "onDeleteAllTracks",
       "onLoopSelection",
       "onPracticeSelection",
       "onPlaySelection",
@@ -148,5 +152,67 @@ describe("ScoreContextMenu: bars (Edit Mode)", () => {
     for (const name of ["Insert bar before", "Copy bar", "Cut bar", "Delete bar"]) {
       expect(screen.queryByRole("menuitem", { name })).not.toBeInTheDocument();
     }
+  });
+});
+
+describe("ScoreContextMenu: the selection on all tracks (#278)", () => {
+  const selection = { start: 1, end: 2 };
+
+  it("adds Copy, Cut and Delete all tracks after the single-track ones", async () => {
+    setup({ editing: true, selection });
+    const items = (await screen.findAllByRole("menuitem")).map((item) => item.textContent);
+    expect(items.slice(0, 6)).toEqual([
+      "Copy",
+      "Cut",
+      "Delete",
+      "Copy all tracks",
+      "Cut all tracks",
+      "Delete all tracks",
+    ]);
+  });
+
+  it("runs the all-tracks actions, and the plain ones stay single-track", async () => {
+    const { user, actions } = setup({ editing: true, selection });
+    await user.click(await screen.findByRole("menuitem", { name: "Copy all tracks" }));
+    expect(actions.onCopyAllTracks).toHaveBeenCalledOnce();
+    expect(actions.onCopy).not.toHaveBeenCalled();
+
+    fireEvent.contextMenu(screen.getByTestId("score"));
+    await user.click(await screen.findByRole("menuitem", { name: "Cut all tracks" }));
+    expect(actions.onCutAllTracks).toHaveBeenCalledOnce();
+
+    fireEvent.contextMenu(screen.getByTestId("score"));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete all tracks" }));
+    expect(actions.onDeleteAllTracks).toHaveBeenCalledOnce();
+    expect(actions.onCut).not.toHaveBeenCalled();
+    expect(actions.onDelete).not.toHaveBeenCalled();
+  });
+
+  it("needs Edit Mode to cut or delete on all tracks; copying works without it", async () => {
+    setup({ editing: false, selection });
+    expect(await screen.findByRole("menuitem", { name: "Copy all tracks" })).toBeEnabled();
+    expect(screen.getByRole("menuitem", { name: "Cut all tracks" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(screen.getByRole("menuitem", { name: "Delete all tracks" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+
+  it("tells the app when it opens on a selection, for the one-time hint", async () => {
+    const onSelectionMenu = vi.fn();
+    setup({ selection, onSelectionMenu });
+    await screen.findByRole("menuitem", { name: "Copy all tracks" });
+    expect(onSelectionMenu).toHaveBeenCalledOnce();
+  });
+
+  it("does not offer them without a selection", async () => {
+    const onSelectionMenu = vi.fn();
+    setup({ editing: true, onSelectionMenu });
+    await screen.findByRole("menuitem", { name: "Play from here" });
+    expect(screen.queryByRole("menuitem", { name: /all tracks/ })).not.toBeInTheDocument();
+    expect(onSelectionMenu).not.toHaveBeenCalled();
   });
 });
