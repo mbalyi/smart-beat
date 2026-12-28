@@ -18,6 +18,8 @@ Release notes for every version. The release workflow publishes the section that
 
 - **Favourites.** Star a tab or a separated song with the star on its card on the start page, in an open tab's toolbar, on the stem page, or with **File › Add to Favourites**. Starred songs stay in a new **Favourites** section above Recent songs for good (they are never pushed out), and a separated song you star is never cleared from the stem cache. A favourite whose file is gone can be removed from the list.
 
+- **Practice together: follow a player.** While you edit a tab together, the toolbar shows a round badge with the initials of each other player, in their colour (point at it for the name). Click a badge to follow that player: the view shows their track and keeps their cursor in sight as they move, and "Following …" says so. Click the badge again, press Escape, scroll, click in the score or make an edit to stop; it also stops when they leave.
+
 ### Changed
 
 - **Recent songs are in the order you used them.** Tabs and separated songs now share one list, the one you last opened, saved or switched to first, and the oldest drop off after ten. A new tab joins the list on its first save, Save As adds the new file, and File › Open Recent uses the same order. Your existing list is kept.

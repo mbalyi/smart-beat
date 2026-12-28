@@ -188,3 +188,17 @@ describe("practice together sync in the registry (#258)", () => {
     );
   });
 });
+
+describe("following a player in the registry (#277)", () => {
+  it("is announced in 1.4.0 as Follow a player, without a tour, and not before", () => {
+    const entry = FEATURE_REGISTRY.find((x) => x.id === "follow-player");
+    expect(entry).toMatchObject({ since: "1.4.0", title: "Follow a player" });
+    expect(entry?.tour).toBeUndefined();
+    expect(pendingFeatures("1.3.1", "1.4.0", FEATURE_REGISTRY).map((x) => x.id)).toContain(
+      "follow-player",
+    );
+    expect(pendingFeatures("1.3.0", "1.3.1", FEATURE_REGISTRY).map((x) => x.id)).not.toContain(
+      "follow-player",
+    );
+  });
+});

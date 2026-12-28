@@ -21,6 +21,7 @@ type HomeCard = Feature["title"];
 const HOME_CARD: Record<string, HomeCard> = {
   // 1.4
   "midi-lanes": "Audio tracks & editing",
+  "follow-player": "Practice together",
   "practice-together-sync": "Practice together",
   "practice-together-edit-access": "Practice together",
   "crash-reports-default": "Open, play and practice",

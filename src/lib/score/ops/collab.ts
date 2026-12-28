@@ -40,6 +40,8 @@ export class EditSync implements EditObserver {
   private unacked: Op[][] = [];
   /** Another player's operations were applied since the oldest unacked edit was sent. */
   private remoteSeen = false;
+  /** This player's own edits, undos and redos so far (another player's are not counted). */
+  private ownCount = 0;
 
   private readonly editor: ScoreEditor;
   private readonly io: EditSyncIo;
@@ -107,6 +109,7 @@ export class EditSync implements EditObserver {
     const edit = this.recorder.end(token as State, targets);
     if (edit.ops.length === 0) return;
     if (!describable(edit.ops)) {
+      this.ownCount += 1;
       this.io.reset();
       return;
     }
@@ -143,7 +146,16 @@ export class EditSync implements EditObserver {
 
   // --- Sending and receiving ------------------------------------------------
 
+  /**
+   * How many edits of this player's own (undo and redo included) were made: it changes on an own
+   * edit and never on another player's, so following another player can end on the first (#277).
+   */
+  get ownEdits(): number {
+    return this.ownCount;
+  }
+
   private send(ops: Op[]) {
+    this.ownCount += 1;
     if (this.io.send(ops) === false) return this.io.reset();
     if (!this.host) this.unacked.push(ops);
   }

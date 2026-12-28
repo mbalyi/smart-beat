@@ -358,6 +358,67 @@ describe("shared editing: cursors", () => {
     expect(b.edit.players.find((p) => p.id === "a")).toBeUndefined();
   });
 
+  it("view-only players send their cursor and see the others', and the host relays it (#277)", async () => {
+    // Players join view-only (#271): they can still be seen, and see everyone, so they can be
+    // followed and follow.
+    const t = setup(new EditGrants());
+    const a = t.join("a");
+    const b = t.join("b");
+    await t.settle();
+    expect(a.edit.live).toBe(true);
+    expect(a.edit.canEdit).toBe(false);
+    expect(b.edit.canEdit).toBe(false);
+    a.editor.setCursorTo({ bar: 2, beat: 0 });
+    a.edit.setPresence();
+    t.hostEditor.setCursorTo({ bar: 1, beat: 0 });
+    t.host.setPresence();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await t.settle();
+    // The host sees the view-only player and passes their cursor on to the other one.
+    expect(t.host.players.find((p) => p.id === "a")?.cur).not.toBeNull();
+    const relayed = b.edit.players.find((p) => p.id === "a");
+    expect(relayed).toMatchObject({ name: "Guest a", hue: hueOf("a") });
+    expect(locate(b.edit.sync, relayed!.cur!)?.beat.voice.bar.index).toBe(2);
+    // Both view-only players see the host.
+    for (const guest of [a, b]) {
+      const host = guest.edit.players.find((p) => p.id === "host");
+      expect(host).toMatchObject({ name: "Host", hue: hueOf("host") });
+      expect(locate(guest.edit.sync, host!.cur!)?.beat.voice.bar.index).toBe(1);
+    }
+  });
+
+  it("the host takes a view-only player's cursor as it does an editor's, and drops it when they leave", async () => {
+    const t = setup(new EditGrants());
+    const a = t.join("a");
+    await t.settle();
+    a.editor.setCursorTo({ bar: 3, beat: 0 });
+    t.host.receive("a", { k: "presence", cur: presenceOf(a.editor, a.edit.sync) });
+    expect(t.host.players.map((p) => p.id)).toEqual(["a"]);
+    t.host.receive("a", { k: "presence", cur: null });
+    expect(t.host.players).toEqual([]);
+    t.host.receive("a", { k: "presence", cur: presenceOf(a.editor, a.edit.sync) });
+    t.host.left("a");
+    expect(t.host.players).toEqual([]);
+  });
+
+  it("counts a player's own edits, undos and redos, and never another player's (#277)", async () => {
+    const t = setup();
+    const a = t.join("a");
+    await t.settle();
+    const own = a.edit.sync.ownEdits;
+    t.hostEditor.setFret(7);
+    await t.settle();
+    expect(a.edit.sync.ownEdits).toBe(own);
+    a.editor.setCursorTo({ bar: 1, beat: 0 });
+    a.editor.setFret(3);
+    expect(a.edit.sync.ownEdits).toBe(own + 1);
+    a.editor.undo();
+    a.editor.redo();
+    expect(a.edit.sync.ownEdits).toBe(own + 3);
+    await t.settle();
+    expect(a.edit.sync.ownEdits).toBe(own + 3);
+  });
+
   it("a cursor follows its beat when a bar is inserted before it", async () => {
     const t = setup();
     const a = t.join("a");

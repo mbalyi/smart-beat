@@ -35,6 +35,13 @@ export const FEATURE_REGISTRY: readonly FeatureEntry[] = [
     tour: "midi",
   },
   {
+    id: "follow-player",
+    title: "Follow a player",
+    summary:
+      "While you edit a tab together in Practice together, the toolbar shows a badge for each other player, with their initials in their colour. Click one to follow that player: the view shows their track and keeps their cursor in sight as they move. Click it again, press Escape, scroll or make an edit of your own to stop.",
+    since: "1.4.0",
+  },
+  {
     id: "practice-together-sync",
     title: "Practice together stays together",
     summary:

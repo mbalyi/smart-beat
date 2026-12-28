@@ -127,6 +127,13 @@ import type { SavedAs, ScoreDocument } from "@/hooks/use-score-document";
 import { useRestoreEditFocus } from "@/hooks/use-restore-edit-focus";
 import { useScoreEditor } from "@/hooks/use-score-editor";
 import { locate, type RemotePlayer } from "@/lib/practice-together/shared-editing";
+import {
+  followScroll,
+  followStep,
+  followedPlayer,
+  keyEndsFollow,
+} from "@/lib/practice-together/follow";
+import { FollowChip, PlayerBadges } from "@/components/practice-together/player-badges";
 import type { EditSync } from "@/lib/score/ops/collab";
 import { useSoundLibrary } from "@/hooks/use-sound-library";
 import { usePianoModel } from "@/hooks/use-piano-model";
@@ -936,6 +943,8 @@ export function ScoreWorkspace({
     sync: null,
     players: [],
   });
+  /** The player whose cursor the view follows (#277), as the effects and events see it. */
+  const followRef = useRef<string | null>(null);
 
   /** Where the edit cursor's note (or empty spot) and the selection are drawn now. */
   const updateOverlay = useEffectEvent(() => {
@@ -996,6 +1005,8 @@ export function ScoreWorkspace({
     setOverlay({
       notes,
       remote,
+      // Following another player: the view is theirs, our own cursor is not scrolled to (#277).
+      follow: followRef.current !== null,
       // Each beat's rectangle spans all its staves; the beats of a row then merge into one.
       selection: rowRects(
         editor
@@ -1132,6 +1143,7 @@ export function ScoreWorkspace({
         onBeatDrag: (beat) => onBeatDrag(beat),
         onRendered: () => {
           updateOverlay();
+          applyFollow();
           refreshProblemRects();
           const next = afterRender.current;
           afterRender.current = null;
@@ -1948,6 +1960,111 @@ export function ScoreWorkspace({
     remoteRef.current = { sync: remoteSync, players: remotePlayers };
     updateOverlay();
   }, [remoteVersion, remoteSync, remotePlayers]);
+
+  // Following another player (#277): the view goes to their track and beat, and keeps going there
+  // as they move. Only the view moves (and the track shown): nothing is edited or sent for it. It
+  // ends when they leave or the session ends, and on this player's own scroll, click, key or edit.
+  const [followId, setFollowId] = useState<string | null>(null);
+  const followed = together.edit.live ? followedPlayer(remotePlayers, followId) : null;
+  if (followId !== null && !followed) setFollowId(null);
+  const following = followed ? followId : null;
+  followRef.current = following;
+  const follow = (id: string | null) => {
+    followRef.current = id;
+    setFollowId(id);
+  };
+
+  /** Shows the followed player's track and scrolls their beat into view. */
+  const applyFollow = useEffectEvent(() => {
+    const id = followRef.current;
+    if (!id) return;
+    const { sync, players } = remoteRef.current;
+    // With only the lanes on show, their track comes back into view (as choosing it would).
+    const hidden = tabsHiddenRef.current && layoutRef.current === "horizontal";
+    const shown = hidden ? null : (score.tracks[editor.cursor.track] ?? null);
+    const step = followStep(sync, score.tracks, shown, followedPlayer(players, id));
+    if (!step) return;
+    // Their track is drawn first; once it is, this runs again and scrolls (see onRendered).
+    if (step.track !== null) return changeTrack(step.track);
+    const viewport = viewportRef.current;
+    const surface = surfaceRef.current;
+    const rect = union(playerRef.current?.beatRects(step.beat) ?? []);
+    if (!viewport || !surface || !rect) return;
+    const box = surface.getBoundingClientRect();
+    const frame = viewport.getBoundingClientRect();
+    const next = followScroll(
+      {
+        x: box.left - frame.left - viewport.clientLeft + viewport.scrollLeft + rect.x,
+        y: box.top - frame.top - viewport.clientTop + viewport.scrollTop + rect.y,
+        w: rect.w,
+        h: rect.h,
+      },
+      {
+        left: viewport.scrollLeft,
+        top: viewport.scrollTop,
+        width: viewport.clientWidth,
+        height: viewport.clientHeight,
+      },
+    );
+    if (next) viewport.scrollTo({ ...next, behavior: "instant" });
+  });
+  useEffect(() => {
+    applyFollow();
+  }, [following, remoteVersion, remoteSync, remotePlayers]);
+
+  // What this player does that ends following: a scroll of their own (the wheel, a touch), a click
+  // in the score, a key that scrolls, moves the cursor or edits, Escape, or an edit of their own
+  // from anywhere (the menu, the palette). The view's own scrolling to the player does not.
+  useEffect(() => {
+    if (!following) return;
+    const viewport = viewportRef.current;
+    const stop = () => {
+      followRef.current = null;
+      setFollowId(null);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (keyEndsFollow(event)) stop();
+    };
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") stop();
+    };
+    const sync = remoteSync;
+    const ownEdits = sync?.ownEdits ?? 0;
+    // The editor tells of an edit before it is counted as this player's own: look right after.
+    const stopEditing = editor.subscribe((change) => {
+      if (change !== "model" || !sync) return;
+      queueMicrotask(() => {
+        if (sync.ownEdits !== ownEdits) stop();
+      });
+    });
+    viewport?.addEventListener("wheel", stop, { passive: true });
+    viewport?.addEventListener("touchmove", stop, { passive: true });
+    viewport?.addEventListener("pointerdown", stop);
+    viewport?.addEventListener("keydown", onKey);
+    // Early, so a tooltip or the editor that also takes Escape cannot keep it from here.
+    window.addEventListener("keydown", onEscape, true);
+    return () => {
+      stopEditing();
+      viewport?.removeEventListener("wheel", stop);
+      viewport?.removeEventListener("touchmove", stop);
+      viewport?.removeEventListener("pointerdown", stop);
+      viewport?.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onEscape, true);
+    };
+  }, [following, editor, remoteSync]);
+
+  // The other players' badges in the toolbar, while the tab is edited together (#277).
+  const badgesShown = together.edit.live && remotePlayers.length > 0;
+  useEffect(() => {
+    // After the session dialog, so the hint is not lost behind it.
+    if (active && badgesShown && !togetherOpen) {
+      showTip(
+        "player-badges",
+        null,
+        "Each badge in the toolbar is another player: click one to follow them, and the view goes where they are. Click it again or press Escape to stop.",
+      );
+    }
+  }, [active, badgesShown, togetherOpen]);
   useEffect(() => {
     practiceLocked.current = (action) => {
       // A guest edits the tab along with the host, but the host sets how it is played.
@@ -3848,11 +3965,17 @@ export function ScoreWorkspace({
             }
           }}
           together={
-            <TogetherButton
-              state={together.state}
-              onOpen={() => openTogether("host", "toolbar")}
-              files={filesProgress}
-            />
+            <>
+              <TogetherButton
+                state={together.state}
+                onOpen={() => openTogether("host", "toolbar")}
+                files={filesProgress}
+              />
+              {badgesShown && (
+                <PlayerBadges players={remotePlayers} followingId={following} onFollow={follow} />
+              )}
+              {followed && <FollowChip name={followed.name} onStop={() => follow(null)} />}
+            </>
           }
           practice={
             <PracticeControls
