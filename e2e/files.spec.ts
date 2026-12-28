@@ -101,7 +101,7 @@ test.describe("the order of Recent songs (#275)", () => {
     // Switching to the other tab moves it up, in File › Open Recent too.
     await app
       .getByRole("navigation", { name: /^Open songs/ })
-      .getByRole("button", { name: "Practice Song" })
+      .getByRole("button", { name: "Practice Song", exact: true })
       .click();
     await expect
       .poll(() => app.evaluate(() => window.__recent))
@@ -160,10 +160,13 @@ test.describe("the order of Recent songs (#275)", () => {
     await goHome(app);
     await expect.poll(() => recentNames(app)).toEqual(["Older Stems", "practice-song.gp"]);
 
-    // Switching back to the open tab moves the tab up again.
+    // Switching back to the open tab (from the separated song's page, where the tabs show) moves
+    // the tab up again.
+    await app.getByRole("button", { name: /^Older Stems/ }).click();
+    await expect(app.getByRole("heading", { level: 1, name: "Older Stems" })).toBeVisible();
     await app
       .getByRole("navigation", { name: /^Open songs/ })
-      .getByRole("button", { name: "Practice Song" })
+      .getByRole("button", { name: "Practice Song", exact: true })
       .click();
     await waitForScore(app);
     await goHome(app);
