@@ -388,6 +388,130 @@ describe("ScoreWorkspace", () => {
     });
   });
 
+  describe("a blank continuous view (#269)", () => {
+    const blankRegion = () => screen.getByRole("region", { name: "Score: no tracks shown" });
+
+    it("hides the only track, says how to show one, and stops editing", async () => {
+      const { user, player } = await setup();
+      player.becomeReady();
+      await user.click(screen.getByRole("radio", { name: "Continuous" }));
+      await user.click(screen.getByRole("button", { name: "Edit" }));
+      expect(screen.getByRole("region", { name: "Score: Guitar" })).toHaveAttribute(
+        "data-editing",
+        "true",
+      );
+
+      await user.click(screen.getByRole("button", { name: "Visible: Guitar" }));
+
+      expect(blankRegion()).not.toHaveAttribute("data-editing");
+      expect(screen.getByTestId("blank-view")).toHaveTextContent("No track is shown");
+      expect(screen.getByTestId("blank-view")).toHaveTextContent("track's eye");
+      for (const name of ["Guitar", "Bass", "Drums"]) {
+        expect(screen.getByRole("button", { name: `Visible: ${name}` })).toHaveAttribute(
+          "aria-pressed",
+          "false",
+        );
+      }
+      // Edit mode is refused, and says why.
+      await user.click(screen.getByRole("button", { name: "Edit" }));
+      expect(await screen.findByText("Turn on a tab track to edit it")).toBeInTheDocument();
+      expect(blankRegion()).not.toHaveAttribute("data-editing");
+      // Playback still works.
+      await user.click(screen.getByRole("button", { name: "Play" }));
+      expect(player.playPause).toHaveBeenCalledOnce();
+    });
+
+    it("refuses every edit while blank", async () => {
+      const { user, song } = await setup();
+      await user.click(screen.getByRole("radio", { name: "Continuous" }));
+      await user.click(screen.getByRole("button", { name: "Visible: Guitar" }));
+      const notes = () =>
+        song.score.tracks[0]!.staves[0]!.bars[0]!.voices[0]!.beats.map((b) =>
+          b.notes.map((n) => `${n.string}:${n.fret}`).join(","),
+        );
+      const before = notes();
+
+      fireEvent.keyDown(blankRegion(), { key: "Delete" });
+      fireEvent.keyDown(blankRegion(), { key: "5" });
+      fireEvent.keyDown(blankRegion(), { key: "v", ctrlKey: true });
+
+      expect(notes()).toEqual(before);
+      expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled();
+    });
+
+    it("stacks the tracks turned on afterwards in the order they were turned on", async () => {
+      const { user, player } = await setup();
+      await user.click(screen.getByRole("radio", { name: "Continuous" }));
+      await user.click(screen.getByRole("button", { name: "Visible: Drums" }));
+      await user.click(screen.getByRole("button", { name: "Visible: Guitar" }));
+      await user.click(screen.getByRole("button", { name: "Visible: Drums" }));
+      expect(blankRegion()).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Visible: Bass" }));
+      expect(screen.getByRole("region", { name: "Score: Bass" })).toBeInTheDocument();
+      expect(screen.queryByTestId("blank-view")).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Visible: Guitar" }));
+
+      expect(player.setStack).toHaveBeenLastCalledWith({
+        indexes: [1, 0],
+        views: expect.any(Array),
+      });
+      expect(screen.getByRole("region", { name: "Score: Bass" })).toBeInTheDocument();
+    });
+
+    it("shows the selected track in the page layout, editable, and is blank again in continuous", async () => {
+      const { user } = await setup();
+      await user.click(screen.getByRole("radio", { name: "Continuous" }));
+      await user.click(screen.getByRole("button", { name: "Visible: Guitar" }));
+
+      await user.click(screen.getByRole("radio", { name: "Page" }));
+      expect(screen.getByRole("region", { name: "Score: Guitar" })).toBeInTheDocument();
+      expect(screen.queryByTestId("blank-view")).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Edit" }));
+      expect(screen.getByRole("region", { name: "Score: Guitar" })).toHaveAttribute(
+        "data-editing",
+        "true",
+      );
+      // Another track picked in the page layout: shown there, the continuous view stays blank.
+      await user.click(screen.getByRole("button", { name: /^Show Bass/ }));
+      expect(screen.getByRole("region", { name: "Score: Bass" })).toBeInTheDocument();
+
+      await user.click(screen.getByRole("radio", { name: "Continuous" }));
+      expect(blankRegion()).not.toHaveAttribute("data-editing");
+      expect(screen.getByTestId("blank-view")).toBeInTheDocument();
+    });
+
+    it("saves the blank view without audio lanes and reopens on it", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const { user, calls } = await setup({ desktop: true });
+        await user.click(screen.getByRole("radio", { name: "Continuous" }));
+        await user.click(screen.getByRole("button", { name: "Visible: Guitar" }));
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS + 50);
+        });
+
+        const saved = calls.filter((c) => c.cmd === "save_mixer_settings").at(-1)!;
+        expect((saved.args as { settings: object }).settings).toMatchObject({
+          tabsHidden: true,
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("opens a song saved blank in the continuous layout, blank", async () => {
+      const song = await makeSong();
+      song.mix = { ...song.mix, tabsHidden: true };
+      renderWithProviders(<ScoreWorkspace song={song} onOpen={vi.fn()} />);
+
+      expect(FakeScorePlayer.last.options.layout).toBe("horizontal");
+      expect(screen.getByRole("radio", { name: "Continuous" })).toBeChecked();
+      expect(blankRegion()).toBeInTheDocument();
+      expect(screen.getByTestId("blank-view")).toBeInTheDocument();
+    });
+  });
+
   it("opens another file", async () => {
     const { user, onOpen } = await setup();
     await user.click(screen.getByRole("button", { name: "Open" }));

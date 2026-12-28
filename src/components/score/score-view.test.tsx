@@ -2,7 +2,13 @@ import { render, screen, within } from "@testing-library/react";
 
 import { ScoreView, type EditOverlay, type RemoteMark } from "@/components/score/score-view";
 
-function renderView(props: { editing?: boolean; playing?: boolean; overlay?: EditOverlay }) {
+function renderView(props: {
+  editing?: boolean;
+  playing?: boolean;
+  overlay?: EditOverlay;
+  tabsHidden?: boolean;
+  emptyState?: boolean;
+}) {
   return render(
     <ScoreView
       viewportRef={{ current: null }}
@@ -18,6 +24,27 @@ function renderView(props: { editing?: boolean; playing?: boolean; overlay?: Edi
 const region = () => screen.getByRole("region", { name: "Score: Guitar" });
 
 describe("ScoreView", () => {
+  it("says how to show a track when every track is hidden and there are no lanes (#269)", () => {
+    const { rerender } = renderView({ tabsHidden: true });
+    expect(screen.queryByTestId("blank-view")).not.toBeInTheDocument();
+
+    rerender(
+      <ScoreView
+        viewportRef={{ current: null }}
+        surfaceRef={{ current: null }}
+        label="Score: Guitar"
+        layout="horizontal"
+        rendering={false}
+        tabsHidden
+        emptyState
+      />,
+    );
+    const note = screen.getByTestId("blank-view");
+    expect(note).toHaveTextContent("No track is shown");
+    expect(note).toHaveTextContent("Turn on a track's eye in the track list");
+    expect(note).toHaveTextContent("add a track with Add track");
+  });
+
   it("marks editing and playing on the scroll region (they decide alphaTab's cursor, see index.css)", () => {
     const { rerender } = renderView({});
     expect(region()).not.toHaveAttribute("data-editing");

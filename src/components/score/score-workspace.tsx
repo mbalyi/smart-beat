@@ -650,19 +650,22 @@ export function ScoreWorkspace({
   const stack = reconcileStack(stackedTracks, score.tracks, trackObject);
   const stackRef = useRef(stack);
   stackRef.current = stack;
-  // Lanes shown under the tabs need the continuous layout, so a song saved with some opens in it.
+  // Lanes shown under the tabs need the continuous layout, so a song saved with some opens in it;
+  // so does a song saved with every tab hidden (#269).
   const [layout, setLayout] = useState<Layout>(() =>
-    (song.mix.visibleTracks?.length ?? 0) > 1 || (isTauri() && hasBandRows(lanesOf(song.mix)))
+    (song.mix.visibleTracks?.length ?? 0) > 1 ||
+    !!song.mix.tabsHidden ||
+    (isTauri() && hasBandRows(lanesOf(song.mix)))
       ? "horizontal"
       : "page",
   );
-  // The continuous view shows only the audio lanes, no tab, until a tab track is turned on (#231).
-  // The track that was edited stays remembered in `trackIndex` and `stack`.
-  const [tabsHidden, setTabsHidden] = useState(
-    () => !!song.mix.tabsHidden && isTauri() && hasBandRows(lanesOf(song.mix)),
-  );
+  // The continuous view shows no tab, only the audio lanes or nothing at all, until a tab track is
+  // turned on (#231, #269). The track that was edited stays remembered in `trackIndex` and `stack`.
+  const [tabsHidden, setTabsHidden] = useState(() => !!song.mix.tabsHidden);
   const tabsHiddenRef = useRef(tabsHidden);
   tabsHiddenRef.current = tabsHidden;
+  // The view shows no tab: only in the continuous layout; the page layout shows the edited track.
+  const blank = tabsHidden && layout === "horizontal";
   /** A stack for the player; only several tracks make one. */
   const stackArg = (tracks: readonly Track[]) => (tracks.length > 1 ? stackFor(tracks) : undefined);
   /** The stack as the player takes it (score indexes and the notation of each track). */
@@ -1511,8 +1514,9 @@ export function ScoreWorkspace({
   const changeTrack = (index: number) => {
     const next = score.tracks[index];
     if (!next) return;
-    // With the tabs hidden, choosing a track shows it alone, below nothing but the lanes.
-    if (tabsHiddenRef.current) {
+    // With the tabs hidden, choosing a track shows it alone, below nothing but the lanes. The page
+    // layout shows the chosen track anyway, so there the continuous view stays blank (#269).
+    if (tabsHiddenRef.current && layoutRef.current === "horizontal") {
       setTabsHidden(false);
       switchTrack(index, [next]);
       return;
@@ -1537,7 +1541,7 @@ export function ScoreWorkspace({
     else playerRef.current?.showTrack(index, shownView);
   };
 
-  /** Shows only the audio lanes: the tab leaves the view and editing stops. */
+  /** Shows only the audio lanes (or nothing): the tab leaves the view and editing stops. */
   const hideTabs = () => {
     setTabsHidden(true);
     setEditing(false);
@@ -1556,12 +1560,13 @@ export function ScoreWorkspace({
       return;
     }
     const before = stackRef.current;
-    if (before.length < 2 && before[0] === target && bandWanted) {
-      // The last tab can go while audio lanes are in the view: only the lanes stay.
+    const { stack: next, active } = toggleInStack(before, target, trackObject);
+    if (next.length === 0) {
+      // The last tab can go: only the audio lanes stay, or the view is blank (#269). The stack is
+      // kept, so the edited track is still remembered.
       hideTabs();
       return;
     }
-    const { stack: next, active } = toggleInStack(before, target, trackObject);
     if (active !== trackObject) switchTrack(score.tracks.indexOf(active), next);
     else applyStack(next);
     if (before.length < 2 && next.length > 1) trackUsage("multi_track_view");
@@ -1593,6 +1598,8 @@ export function ScoreWorkspace({
 
   const changeLayout = (next: Layout) => {
     if (next === "horizontal" && layout !== "horizontal") trackUsage("continuous_view");
+    // Back to a blank continuous view: there is no tab to edit (#269).
+    if (next === "horizontal" && tabsHiddenRef.current) setEditing(false);
     setLayout(next);
     playerRef.current?.setLayout(next);
   };
@@ -1951,7 +1958,7 @@ export function ScoreWorkspace({
   }
   useEffect(() => {
     editingBlocked.current = () => {
-      if (tabsHidden) {
+      if (blank) {
         toast.info("Turn on a tab track to edit it", { id: "tabs-hidden" });
         return true;
       }
@@ -1974,7 +1981,7 @@ export function ScoreWorkspace({
     return () => {
       editor.blocked = null;
     };
-  }, [together.readOnly, together.edit.live, editor, tabsHidden]);
+  }, [together.readOnly, together.edit.live, editor, blank]);
   // A session plays with the SoundFonts, and nobody moves the cursor with a click while its song
   // plays (the two computers would be at different places).
   useEffect(() => {
@@ -2174,10 +2181,10 @@ export function ScoreWorkspace({
   const partTarget = useRef<PartDropTarget | null>(null);
   partTarget.current = {
     active: () => true,
-    rects: () => (tabsHidden ? null : (playerRef.current?.placementRects() ?? null)),
+    rects: () => (blank ? null : (playerRef.current?.placementRects() ?? null)),
     spotAt: (clientX, clientY) => {
       const box = surfaceRef.current?.getBoundingClientRect();
-      if (!box || tabsHidden) return null;
+      if (!box || blank) return null;
       return playerRef.current?.placementAt(clientX - box.left, clientY - box.top) ?? null;
     },
     kindOf: (index) => summary.tracks[index]?.kind ?? null,
@@ -2253,12 +2260,8 @@ export function ScoreWorkspace({
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
   useEffect(() => {
-    if (!bandWanted) {
-      // The last lane is hidden: the tabs always have something to show again.
-      if (tabsHiddenRef.current) setTabsHidden(false);
-      return;
-    }
-    if (layoutRef.current === "horizontal") return;
+    // The last lane hidden leaves the tabs as they were: a blank view stays blank (#269).
+    if (!bandWanted || layoutRef.current === "horizontal") return;
     // Coming from the page layout the view starts with the lane alone; tabs are turned on after.
     setLayout("horizontal");
     playerRef.current?.setLayout("horizontal");
@@ -3874,8 +3877,15 @@ export function ScoreWorkspace({
               <ScoreView
                 viewportRef={viewportRef}
                 surfaceRef={surfaceRef}
-                label={tabsHidden ? "Score: audio lanes" : `Score: ${track.name}`}
-                tabsHidden={tabsHidden}
+                label={
+                  blank
+                    ? bandWanted
+                      ? "Score: audio lanes"
+                      : "Score: no tracks shown"
+                    : `Score: ${track.name}`
+                }
+                tabsHidden={blank}
+                emptyState={blank && !bandWanted}
                 partDrop={partDrop}
                 layout={layout}
                 rendering={rendering}
@@ -4071,7 +4081,7 @@ export function ScoreWorkspace({
             tracks={summary.tracks}
             shown={trackIndex}
             stack={{
-              indexes: tabsHidden ? [] : stackToIndexes(stack, score.tracks),
+              indexes: blank ? [] : stackToIndexes(stack, score.tracks),
               stacking: layout === "horizontal",
               hasBand: bandWanted,
             }}

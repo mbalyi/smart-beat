@@ -80,6 +80,13 @@ export const FEATURE_REGISTRY: readonly FeatureEntry[] = [
     tour: "audio-lanes",
   },
   {
+    id: "blank-continuous-view",
+    title: "Hide every track in the continuous view",
+    summary:
+      "The eye of the last track in the continuous view now works too: the view is left blank (or shows only your audio lanes) and editing stops until you turn a track on again. Tracks you turn on stack in the order you turn them on, playback goes on as usual, the Page layout still shows the selected track, and the blank view is kept when you save and reopen the song.",
+    since: "1.4.0",
+  },
+  {
     id: "hybrid-lanes",
     title: "Audio tracks play with the SoundFonts",
     summary:

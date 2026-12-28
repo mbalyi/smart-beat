@@ -916,6 +916,27 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_blank_view_without_audio_lanes() {
+        // Every tab hidden in a song with no audio lanes (#269): the flag is kept on its own.
+        let blank = MixerSettings {
+            tabs_hidden: true,
+            visible_tracks: vec![1],
+            active_track: Some(1),
+            ..settings()
+        };
+        assert!(blank.audio.is_none() && blank.audio_track.is_none());
+        assert_eq!(blank.validate(), Ok(()));
+        let json = serde_json::to_string(&blank).unwrap();
+        assert!(json.contains(r#""tabsHidden":true"#), "{json}");
+        assert_eq!(serde_json::from_str::<MixerSettings>(&json).unwrap(), blank);
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = MixerStore::new(dir.path().join("mixer"));
+        store.save(&key(), &blank).unwrap();
+        assert_eq!(store.load(&key()).unwrap(), Some(blank));
+    }
+
+    #[test]
     fn settings_without_visible_tracks_still_load() {
         let json = serde_json::to_string(&settings()).unwrap();
         assert!(!json.contains("visible_tracks") && !json.contains("visibleTracks"));
