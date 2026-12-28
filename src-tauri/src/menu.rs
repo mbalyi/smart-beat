@@ -120,7 +120,7 @@ pub enum MenuAction {
 }
 
 impl MenuAction {
-    pub const ALL: [Self; 84] = [
+    pub const ALL: [Self; 85] = [
         Self::NewSong,
         Self::Open,
         Self::OpenCloud,
