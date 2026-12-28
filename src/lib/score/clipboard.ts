@@ -32,6 +32,8 @@ export interface ClipboardContent {
 export interface AllTracksPart {
   /** The index of the track it was copied from. */
   track: number;
+  /** The track's staff it was copied from (a grand staff has two); missing: the first. */
+  staff?: number;
   kind: TrackKind;
   /** Per voice (voice 1, voice 2), the copied beats of each bar of the span. */
   voices: CopiedBeat[][][];

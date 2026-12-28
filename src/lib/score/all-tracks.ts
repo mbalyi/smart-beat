@@ -83,8 +83,8 @@ const rests = (ticks: number): Beat[] =>
  * Writes `beats` into a voice over a window, in place of the beats that start in it. The music
  * before and after keeps its time: a rest that reaches into the window is shortened to end where
  * the window starts, a gap before the window is filled with rests, and so is the time between the
- * pasted beats and the next beat after the window (or the end of what was replaced). Nothing is
- * written for an empty `beats`.
+ * pasted beats and the next beat after the window (or the end of what was replaced). Beats that
+ * would run past the end of the bar are left out. Nothing is written for an empty `beats`.
  */
 export function writeWindow(voice: Voice, window: TickWindow, beats: readonly Beat[]): void {
   if (beats.length === 0) return;
@@ -106,14 +106,20 @@ export function writeWindow(voice: Voice, window: TickWindow, beats: readonly Be
   }
   result.push(...rests(window.from - at));
   at = Math.max(at, window.from);
+  // The bar holds no more than its time signature: what does not fit is left out (a clip from a
+  // longer bar pasted into a shorter one).
+  const limit = voice.bar?.masterBar?.calculateDuration() ?? Infinity;
   for (const beat of beats) {
+    const ticks = beatTicks(beat);
+    if (at + ticks > limit + TOLERANCE) break;
     result.push(beat);
-    at += beatTicks(beat);
+    at += ticks;
   }
   const replaced = line.filter((t) => inWindow(t, window));
   const after = line.filter((t) => t.start >= window.to - TOLERANCE);
   if (replaced.length > 0) reached = Math.max(reached, replaced.at(-1)!.end);
-  const tail = after.length > 0 ? after[0]!.start : reached;
+  // Up to the next beat after the window, or the end of what was replaced (within the bar).
+  const tail = after.length > 0 ? after[0]!.start : Math.min(reached, limit);
   result.push(...rests(tail - at));
   result.push(...after.map((t) => t.beat));
   voice.beats.splice(0, voice.beats.length, ...result);

@@ -106,7 +106,7 @@ import {
 } from "@/lib/score/notation";
 import { drumIdOf, drumValueFor, kitIndexOf } from "@/lib/score/drum-kit";
 import { DRUM_TAB_LINES, drumLine, setDrumLine } from "@/lib/score/drum-lines";
-import { drumTabString, placeDrums } from "@/lib/score/drum-tab";
+import { drumTabString, placeDrums, realStaves } from "@/lib/score/drum-tab";
 import {
   durationTicks,
   MAX_FRET,
@@ -2941,25 +2941,32 @@ export class ScoreEditor {
     const span = this.allTracksSpan();
     if (!span) return false;
     let count = 0;
-    const tracks = this.score.tracks.map((source, index) => ({
-      track: index,
-      kind: trackKind(source),
-      voices: Array.from({ length: MAX_VOICES }, (_, voice) =>
-        span.windows.map((window, i) =>
-          beatsInWindow(source.staves[0]?.bars[span.bar + i]?.voices[voice], window).map((beat) => {
-            count++;
-            return {
-              beat: cloneBeat(beat),
-              pitches: beat.notes.map(pitchOf),
-              drums: beat.notes.map((note) => (note.isPercussion ? drumIdOf(note) : -1)),
-              track: source,
-            };
-          }),
+    // Every staff of every track: a grand staff's lower staff too.
+    const tracks = this.score.tracks.flatMap((source, index) =>
+      realStaves(source).map((staff) => ({
+        track: index,
+        staff: source.staves.indexOf(staff),
+        kind: trackKind(source),
+        voices: Array.from({ length: MAX_VOICES }, (_, voice) =>
+          span.windows.map((window, i) =>
+            beatsInWindow(staff.bars[span.bar + i]?.voices[voice], window).map((beat) => {
+              count++;
+              return {
+                beat: cloneBeat(beat),
+                pitches: beat.notes.map(pitchOf),
+                drums: beat.notes.map((note) => (note.isPercussion ? drumIdOf(note) : -1)),
+                track: source,
+              };
+            }),
+          ),
         ),
-      ),
-    }));
+      })),
+    );
     if (count === 0) return false;
-    const own = tracks[this._cursor.track]!.voices[this._cursor.voice] ?? [];
+    const own =
+      tracks.find((part) => part.track === this._cursor.track && part.staff === 0)?.voices[
+        this._cursor.voice
+      ] ?? [];
     this.sharedClipboard.set({
       kind: this.kind,
       bars: own.filter((beats) => beats.length > 0),
@@ -2967,7 +2974,7 @@ export class ScoreEditor {
     });
     if (record) track("copy");
     const bars = span.windows.length;
-    this._message = `Copied ${bars} ${bars === 1 ? "bar" : "bars"} of all ${tracks.length} tracks`;
+    this._message = `Copied ${bars} ${bars === 1 ? "bar" : "bars"} of all ${this.score.tracks.length} tracks`;
     this.emit("cursor");
     return true;
   }
@@ -2990,9 +2997,11 @@ export class ScoreEditor {
     if (!span) return;
     const beats = () =>
       this.score.tracks.flatMap((t) =>
-        span.windows.flatMap((window, i) =>
-          (t.staves[0]?.bars[span.bar + i]?.voices ?? []).flatMap((voice) =>
-            beatsInWindow(voice, window),
+        realStaves(t).flatMap((staff) =>
+          span.windows.flatMap((window, i) =>
+            (staff.bars[span.bar + i]?.voices ?? []).flatMap((voice) =>
+              beatsInWindow(voice, window),
+            ),
           ),
         ),
       );
@@ -3025,13 +3034,17 @@ export class ScoreEditor {
     const at = this._selection ? selectionRange(this._selection)[0].bar : this._cursor.bar;
     const count = clip.windows.length;
     const added = Math.max(0, at + count - this.score.masterBars.length);
-    const parts = clip.tracks.filter((part) => part.track < this.score.tracks.length);
-    const skipped = clip.tracks.length - parts.length;
+    const staffOf = (part: AllTracksClip["tracks"][number]) =>
+      this.score.tracks[part.track]?.staves[part.staff ?? 0];
+    const parts = clip.tracks.filter((part) => staffOf(part) !== undefined);
+    const copiedTracks = new Set(clip.tracks.map((part) => part.track)).size;
+    const pastedTracks = new Set(parts.map((part) => part.track)).size;
+    const skipped = copiedTracks - pastedTracks;
     const needsVoice = (part: (typeof parts)[number], voice: number) =>
       part.voices[voice]?.some((beats) => beats.length > 0) ?? false;
     const growing = parts
       .filter((part) => needsVoice(part, 1))
-      .map((part) => this.score.tracks[part.track]!.staves[0]!)
+      .map((part) => staffOf(part)!)
       .filter((staff) => staff.bars[0]!.voices.length < 2);
     let pasted = false;
     this.run(
@@ -3045,7 +3058,7 @@ export class ScoreEditor {
         pasted = true;
         for (let i = 0; i < added; i++) appendMasterBar(this.score);
         for (const part of parts) {
-          const staff = this.score.tracks[part.track]!.staves[0]!;
+          const staff = staffOf(part)!;
           this.onTrack(part.track, () => {
             part.voices.forEach((bars, voice) => {
               if (!needsVoice(part, voice)) return;
@@ -3061,13 +3074,13 @@ export class ScoreEditor {
         }
         this.placeCursorInBar(at);
       },
-      `Pasted ${count} ${count === 1 ? "bar" : "bars"} on ${parts.length} ${
-        parts.length === 1 ? "track" : "tracks"
+      `Pasted ${count} ${count === 1 ? "bar" : "bars"} on ${pastedTracks} ${
+        pastedTracks === 1 ? "track" : "tracks"
       }` + (added > 0 ? `, added ${added} ${added === 1 ? "bar" : "bars"}` : ""),
     );
     if (skipped > 0 && pasted) {
       this.notice?.(
-        `Pasted ${parts.length} of ${clip.tracks.length} tracks: this song has only ${
+        `Pasted ${pastedTracks} of ${copiedTracks} tracks: this song has only ${
           this.score.tracks.length
         }, so ${skipped} ${skipped === 1 ? "was" : "were"} skipped.`,
       );

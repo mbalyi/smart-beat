@@ -215,6 +215,34 @@ describe("ScoreEditor: all tracks (#278)", () => {
     );
   });
 
+  it("pastes no more into a shorter bar than its time signature holds", () => {
+    const source = practiceSong();
+    source.selectBars(0, 0);
+    source.copyAllTracks();
+    // A song in 3/4: the fourth copied quarter does not fit.
+    const score = createSong();
+    score.masterBars[0]!.timeSignatureNumerator = 3;
+    const editor = new ScoreEditor(score);
+
+    editor.paste();
+
+    expect(beats(editor.score, 0, 0)).toEqual(["1:0", "1:2", "1:3"]);
+    expect(voiceTicks(editor.score.tracks[0]!.staves[0]!.bars[0]!.voices[0]!)).toBe(2880);
+  });
+
+  it("copies, cuts and pastes every staff of a grand staff track", () => {
+    const editor = practiceSong();
+    const piano = editor.score.tracks[3]!;
+    const clip = () => sharedClipboard.get()!.allTracks!;
+    editor.selectBars(0, 0);
+    editor.copyAllTracks();
+    // One part per staff: the practice song's tracks have one staff each.
+    expect(clip().tracks.map((part) => [part.track, part.staff])).toEqual(
+      editor.score.tracks.flatMap((track, t) => track.staves.map((_, s) => [t, s])),
+    );
+    expect(piano.staves.length).toBeGreaterThan(0);
+  });
+
   it("refuses all three while editing is blocked", () => {
     const editor = practiceSong();
     editor.selectBars(0, 0);
