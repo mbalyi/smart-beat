@@ -372,6 +372,11 @@ export class HostRoom {
     this.seats.get(seat)?.session.sendSource(msg);
   }
 
+  /** Whether one guest's app has a capability (false for a guest that is not there). */
+  seatHas(seat: string, cap: string): boolean {
+    return this.seats.get(seat)?.session.peerHas(cap) ?? false;
+  }
+
   /** Says something about editing to one guest. */
   sendEdit(seat: string, body: EditBody): void {
     this.seats.get(seat)?.session.sendEdit(body);

@@ -1279,6 +1279,11 @@ export class Session {
     return this.peerCaps.includes("edit");
   }
 
+  /** Whether the other end's app has a capability (it said so in its hello or welcome). */
+  peerHas(cap: string): boolean {
+    return this.peerCaps.includes(cap);
+  }
+
   /** Whether the other end shares audio lanes too. */
   get peerLanes(): boolean {
     return this.peerCaps.includes("lanes");
