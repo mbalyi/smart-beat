@@ -121,10 +121,14 @@ test.describe("Edit together", () => {
         (await sent(app, "edit")).map((m) => m.body as { k: string }).find((b) => b.k === "rights"),
       )
       .toMatchObject({ canEdit: true, hello: true });
-    await expect(chip(app)).toHaveAccessibleName(/^Edit together: synchronized with Ann/);
     await expect(dialog.getByTestId("transport-hint")).toContainText(
       "Play in the toolbar plays only on your computer",
     );
+    // The open dialog is modal and hides the toolbar from assistive technology, so the chip's
+    // name is read once it is closed (as in practice-together.spec.ts).
+    await closeDialog(app);
+    await expect(dialog).toBeHidden();
+    await expect(chip(app)).toHaveAccessibleName(/^Edit together: synchronized with Ann/);
   });
 
   test("turns away an app that does not know Edit together", async ({ app }) => {
