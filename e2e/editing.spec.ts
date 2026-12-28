@@ -246,14 +246,14 @@ test.describe("note entry and editing (#9)", () => {
     await expect(app.getByText("Edited")).toBeVisible();
 
     await app.getByRole("button", { name: /^Close Untitled/ }).click();
-    const confirm = app.getByRole("alertdialog", { name: /Discard your changes/ });
+    const confirm = app.getByRole("alertdialog", { name: /Save your changes/ });
     await expect(confirm).toBeVisible();
-    await confirm.getByRole("button", { name: "Keep editing" }).click();
+    await confirm.getByRole("button", { name: "Cancel" }).click();
     await expect(confirm).toBeHidden();
     await expect(app.getByText("Edited")).toBeVisible();
 
     await app.getByRole("button", { name: /^Close Untitled/ }).click();
-    await confirm.getByRole("button", { name: "Discard changes" }).click();
+    await confirm.getByRole("button", { name: "Discard", exact: true }).click();
     await expect(app.getByRole("button", { name: "Open a tab" })).toBeVisible();
   });
 

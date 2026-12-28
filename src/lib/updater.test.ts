@@ -98,8 +98,10 @@ describe("checkForUpdate", () => {
       { downloaded: 3000, total: 3000 },
     ]);
     expect(onDownloaded).toHaveBeenCalledOnce();
-    expect(calls.map((c) => c.cmd).slice(-2)).toEqual([
+    // The quit guard lets the restart through (#280).
+    expect(calls.map((c) => c.cmd).slice(-3)).toEqual([
       "plugin:updater|download_and_install",
+      "allow_quit",
       "plugin:process|restart",
     ]);
   });

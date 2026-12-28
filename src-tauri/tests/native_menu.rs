@@ -63,10 +63,10 @@ fn features_that_are_off_show_as_coming_soon(menu: &Menu<MockRuntime>) {
 
 fn every_custom_item_is_in_the_menu(menu: &Menu<MockRuntime>) {
     for action in MenuAction::ALL.into_iter().filter(in_menu) {
-        let native_mac_item = cfg!(target_os = "macos")
-            && matches!(action, MenuAction::CloseWindow | MenuAction::Quit);
+        // Close Window is predefined on macOS; Quit is custom everywhere, so it asks first (#280).
+        let native_mac_item = cfg!(target_os = "macos") && action == MenuAction::CloseWindow;
         if native_mac_item {
-            continue; // predefined items on macOS
+            continue; // a predefined item on macOS
         }
         let found = item(menu, action);
         assert_eq!(

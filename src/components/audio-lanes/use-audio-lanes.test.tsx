@@ -3,11 +3,13 @@ import { useEffect, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  addsAudio,
   sourceLocations,
   useAudioLanes,
   type AudioLanesController,
   type SourceLoader,
 } from "@/components/audio-lanes/use-audio-lanes";
+import { updateLane } from "@/lib/audio-lanes/edits";
 import { EMPTY_AUDIO, newClip, newLane } from "@/lib/audio-lanes/model";
 import type { SongGrid } from "@/lib/audio-lanes/sync";
 import { mixerReducer } from "@/lib/score/mixer";
@@ -45,10 +47,14 @@ function Lanes({
   audio,
   loadSource,
   epoch,
+  onEdited,
+  onAudioAdded,
 }: {
   audio?: AudioLanesSettings;
   loadSource?: SourceLoader;
   epoch?: number | null;
+  onEdited?: () => void;
+  onAudioAdded?: () => void;
 }) {
   const [mix, setMix] = useState<MixerSettings>({ version: 3, master: 1, tracks: [], audio });
   const lanes = useAudioLanes({
@@ -58,6 +64,8 @@ function Lanes({
     epoch,
     songPath: null,
     grid,
+    onEdited,
+    onAudioAdded,
   });
   useEffect(() => {
     latest.lanes = lanes;
@@ -149,5 +157,87 @@ describe("sourceLocations", () => {
     expect(sourceLocations({ ...source, embedded: false, path: "/music/take.wav" }, null)).toEqual([
       { type: "file", path: "/music/take.wav" },
     ]);
+  });
+});
+
+/** Lane changes are unsaved changes of the tab until Save (#280). */
+describe("useAudioLanes unsaved changes", () => {
+  function setup(audio?: AudioLanesSettings) {
+    mockTauri({ audio_load_source: () => info(SOURCE.id, 4000) });
+    const onEdited = vi.fn();
+    const onAudioAdded = vi.fn();
+    renderWithProviders(<Lanes audio={audio} onEdited={onEdited} onAudioAdded={onAudioAdded} />);
+    return { onEdited, onAudioAdded };
+  }
+
+  it("starts saved", () => {
+    const { onEdited } = setup(withSource());
+    expect(lanesNow().edited).toBe(false);
+    expect(lanesNow().isEdited()).toBe(false);
+    expect(onEdited).not.toHaveBeenCalled();
+  });
+
+  it("a new lane is an edit that adds audio, reported right away", () => {
+    const { onEdited, onAudioAdded } = setup();
+    act(() => lanesNow().commands.addLane());
+    expect(lanesNow().edited).toBe(true);
+    expect(onEdited).toHaveBeenCalledOnce();
+    expect(onAudioAdded).toHaveBeenCalledOnce();
+  });
+
+  it("an imported file adds audio", async () => {
+    const calls = mockTauri({ audio_load_source: () => info("b".repeat(64)) });
+    const onAudioAdded = vi.fn();
+    renderWithProviders(<Lanes onAudioAdded={onAudioAdded} />);
+    await act(async () => lanesNow().importFiles(["/music/song.mp3"]));
+    expect(calls.some((c) => c.cmd === "audio_load_source")).toBe(true);
+    expect(onAudioAdded).toHaveBeenCalledOnce();
+    expect(lanesNow().isEdited()).toBe(true);
+  });
+
+  it("a later edit of a lane is unsaved but adds no audio", () => {
+    const { onEdited, onAudioAdded } = setup(withSource());
+    act(() => lanesNow().apply((a) => updateLane(a, "lane-a", { name: "Lead" })));
+    expect(lanesNow().edited).toBe(true);
+    expect(onEdited).toHaveBeenCalledOnce();
+    expect(onAudioAdded).not.toHaveBeenCalled();
+    // A quiet edit inside a drag counts too.
+    act(() => lanesNow().applyQuiet((a) => updateLane(a, "lane-a", { volume: 0.4 })));
+    expect(onEdited).toHaveBeenCalledTimes(2);
+  });
+
+  it("undo does not make the lanes look saved; only Save does", () => {
+    setup(withSource());
+    act(() => lanesNow().apply((a) => updateLane(a, "lane-a", { name: "Lead" })));
+    act(() => void lanesNow().undo());
+    expect(lanesNow().audio.lanes[0]!.name).toBe("Vocals");
+    expect(lanesNow().edited).toBe(true);
+
+    act(() => lanesNow().markSaved());
+    expect(lanesNow().edited).toBe(false);
+    expect(lanesNow().isEdited()).toBe(false);
+    // Redo after the save is a change again.
+    act(() => void lanesNow().redo());
+    expect(lanesNow().edited).toBe(true);
+  });
+
+  it("an edit that changes nothing is not a change", () => {
+    const { onEdited } = setup(withSource());
+    act(() => lanesNow().apply((a) => a));
+    expect(lanesNow().edited).toBe(false);
+    expect(onEdited).not.toHaveBeenCalled();
+  });
+});
+
+describe("addsAudio", () => {
+  const lane = newLane("Vocals", "lane-a");
+  it("is true for a new lane or a new file, false otherwise", () => {
+    const before = { ...EMPTY_AUDIO, lanes: [lane], sources: [SOURCE] };
+    expect(addsAudio(before, before)).toBe(false);
+    expect(addsAudio(before, { ...before, lanes: [lane, newLane("Bass", "lane-b")] })).toBe(true);
+    expect(addsAudio(before, { ...before, sources: [SOURCE, { ...SOURCE, id: "b" }] })).toBe(true);
+    // A removed lane or a renamed one adds nothing.
+    expect(addsAudio(before, { ...before, lanes: [] })).toBe(false);
+    expect(addsAudio(before, { ...before, lanes: [{ ...lane, name: "Lead" }] })).toBe(false);
   });
 });

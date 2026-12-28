@@ -1,4 +1,13 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { AudioWaveformIcon } from "lucide-react";
 import { track } from "@/lib/telemetry";
 import { toast } from "sonner";
@@ -20,6 +29,7 @@ import { AppHeader } from "@/components/app-header";
 import { DocumentTabs } from "@/components/shell/document-tabs";
 import { DiscardDialog } from "@/components/discard-dialog";
 import { LeaveDialog } from "@/components/leave-dialog";
+import { QuitDialog } from "@/components/quit-dialog";
 import { DropOverlay, type DropKind } from "@/components/drop-overlay";
 import { SkipLink } from "@/components/skip-link";
 import { useCloudFlush } from "@/hooks/use-cloud-flush";
@@ -67,7 +77,9 @@ import { hasScoreExtension } from "@/lib/score/errors";
 import { baseName } from "@/lib/score/format";
 import {
   AUDIO_EXTENSIONS,
+  confirmQuit,
   isStemFileStopped,
+  onQuitRequested,
   isTauri,
   openStemBundle,
   openStemBundleFromCloud,
@@ -261,6 +273,82 @@ export function App() {
     } finally {
       savingAll.current = false;
     }
+  };
+
+  /** Close › Save: the tab is saved the way File › Save does, then closed (a cancel keeps it). */
+  const saveAndClose = async (id: number) => {
+    setPendingClose(null);
+    if (await saveSong(id)) close(id);
+  };
+
+  /** Quit asked about the tabs with unsaved changes (#280): the dialog is open. */
+  const [quitting, setQuitting] = useState(false);
+  /** Lets the app quit once no tab has unsaved changes left. */
+  const quitWhenSettled = () => {
+    if (edited.current.size > 0) return false;
+    setQuitting(false);
+    confirmQuit().catch((error: unknown) => {
+      toast.error("Couldn't quit Smart Beat", { description: errorText(error) });
+    });
+    return true;
+  };
+  const quitRequested = useEffectEvent(() => {
+    if (savingAll.current) return;
+    if (!quitWhenSettled()) setQuitting(true);
+  });
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let gone = false;
+    onQuitRequested(() => quitRequested())
+      .then((unlisten) => {
+        if (gone) unlisten();
+        else stop = unlisten;
+      })
+      .catch((error: unknown) => console.warn("Could not listen for quit requests", error));
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  }, []);
+  /** Quit dialog › Save on one tab: saved, then the dialog again for the rest (or quit). */
+  const saveOneAndQuit = async (id: number) => {
+    if (savingAll.current) return;
+    savingAll.current = true;
+    // The dialog makes way for the save (Save As, a conflict...), which watches open dialogs.
+    setQuitting(false);
+    try {
+      // A failed or cancelled save keeps the app open.
+      if (!(await saveSong(id))) return;
+    } finally {
+      savingAll.current = false;
+    }
+    if (!quitWhenSettled()) setQuitting(true);
+  };
+  /** Quit dialog › Discard on one tab: the tab closes without its changes. */
+  const discardOneAndQuit = (id: number) => {
+    setEdited(id, false);
+    close(id);
+    quitWhenSettled();
+  };
+  /** Quit dialog › Save all: each tab in turn, then quit; a cancelled save keeps the app open. */
+  const saveAllAndQuit = async () => {
+    if (savingAll.current) return;
+    savingAll.current = true;
+    setQuitting(false);
+    try {
+      for (const s of songs) {
+        if (!edited.current.has(s.id)) continue;
+        if (!(await saveSong(s.id))) return;
+      }
+    } finally {
+      savingAll.current = false;
+    }
+    quitWhenSettled();
+  };
+  /** Quit dialog › Discard all: nothing is saved, the app quits. */
+  const discardAllAndQuit = () => {
+    for (const id of [...edited.current]) setEdited(id, false);
+    quitWhenSettled();
   };
 
   const startNewSong = () => void newSong();
@@ -835,8 +923,20 @@ export function App() {
       <DiscardDialog
         songName={closing ? closing.summary.title || closing.name : ""}
         open={closing !== null}
+        onSave={() => closing && void saveAndClose(closing.id)}
         onCancel={() => setPendingClose(null)}
         onDiscard={() => closing && discardAndClose(closing.id)}
+      />
+      <QuitDialog
+        open={quitting}
+        tabs={songs
+          .filter((s) => editedIds.has(s.id))
+          .map((s) => ({ id: s.id, name: s.summary.title || s.name }))}
+        onSave={(id) => void saveOneAndQuit(id)}
+        onDiscard={discardOneAndQuit}
+        onSaveAll={() => void saveAllAndQuit()}
+        onDiscardAll={discardAllAndQuit}
+        onCancel={() => setQuitting(false)}
       />
       <LeaveDialog
         songNames={songs.filter((s) => editedIds.has(s.id)).map((s) => s.summary.title || s.name)}

@@ -6,6 +6,8 @@
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type DownloadEvent } from "@tauri-apps/plugin-updater";
 
+import { allowQuit } from "@/lib/tauri";
+
 /** Where the time of the last automatic check is remembered (per user, in the webview). */
 export const LAST_AUTO_CHECK_KEY = "smart-beat:last-update-check";
 
@@ -111,6 +113,8 @@ export async function checkForUpdate(): Promise<PendingUpdate | null> {
             break;
         }
       });
+      // The restart is the app's own: the question about unsaved tabs must not hold it (#280).
+      await allowQuit().catch(() => {});
       await relaunch();
     },
     close: () => update.close(),

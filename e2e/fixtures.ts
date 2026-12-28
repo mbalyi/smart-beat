@@ -105,6 +105,8 @@ interface MixerSettings {
   focus?: number;
   focusMode?: string;
   trackColors?: (string | null)[];
+  /** The audio lanes (only Save stores them; #280). */
+  audio?: unknown;
 }
 
 declare global {
@@ -140,6 +142,10 @@ declare global {
       sentOf: (type: string, conn?: number) => { type: string; [key: string]: unknown }[];
     };
     __emitMenuAction: (action: MenuAction) => number;
+    /** Asks before quitting like the core does (#280); returns how many listeners got it. */
+    __emitQuitRequested: () => number;
+    /** What the UI did about quitting (#280): armed the guard, allowed or confirmed a quit. */
+    __quit: { armed: boolean; allowed: boolean; confirmed: number };
     __emitTauriEvent: (event: string, payload: unknown) => number;
     __dialogResult: string | null;
     __pdfExports?: { path: string; page: Record<string, unknown>; parts: number }[];

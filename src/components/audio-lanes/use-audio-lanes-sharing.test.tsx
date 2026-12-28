@@ -52,7 +52,15 @@ const start = (): AudioLanesSettings => ({
   ],
 });
 
-function Lanes({ sharing, loadSource }: { sharing: LaneSharing; loadSource?: () => never }) {
+function Lanes({
+  sharing,
+  loadSource,
+  onEdited,
+}: {
+  sharing: LaneSharing;
+  loadSource?: () => never;
+  onEdited?: () => void;
+}) {
   const [mix, setMix] = useState<MixerSettings>({
     version: 3,
     master: 1,
@@ -66,6 +74,7 @@ function Lanes({ sharing, loadSource }: { sharing: LaneSharing; loadSource?: () 
     songPath: null,
     grid,
     loadSource: loadSource ?? (() => Promise.resolve(info(SOURCE.id))),
+    onEdited,
   });
   useEffect(() => {
     latest.lanes = lanes;
@@ -73,7 +82,7 @@ function Lanes({ sharing, loadSource }: { sharing: LaneSharing; loadSource?: () 
   return null;
 }
 
-function setup(options: { blocked?: boolean; waiting?: string[] } = {}) {
+function setup(options: { blocked?: boolean; waiting?: string[]; onEdited?: () => void } = {}) {
   const sent: AudioOp[][] = [];
   const sharing: LaneSharing = {
     active: true,
@@ -84,7 +93,7 @@ function setup(options: { blocked?: boolean; waiting?: string[] } = {}) {
     },
     waiting: new Set(options.waiting ?? []),
   };
-  renderWithProviders(<Lanes sharing={sharing} />);
+  renderWithProviders(<Lanes sharing={sharing} onEdited={options.onEdited} />);
   return { sent };
 }
 
@@ -332,5 +341,32 @@ describe("useAudioLanes: a batch that could not be sent", () => {
     view.rerender(<Lanes sharing={sharing(true)} />);
     await later();
     expect(sent).toEqual([[{ t: "a-lane-set", id: "lane-a", set: { name: "Early" } }]]);
+  });
+});
+
+/** The other players' lane edits are unsaved changes for the host only (#280). */
+describe("useAudioLanes unsaved changes in a session", () => {
+  const theirEdit = () => {
+    const theirs = updateLane(lanesNow().audio, "lane-b", { name: "Keys" });
+    act(() => void latest.bridge!.apply(diffAudio(lanesNow().audio, theirs), false));
+  };
+
+  it("marks the host's tab unsaved when another player edits its lanes", async () => {
+    const onEdited = vi.fn();
+    setup({ onEdited });
+    await act(async () => latest.bridge!.begin(true));
+    theirEdit();
+    expect(lanesNow().edited).toBe(true);
+    expect(onEdited).toHaveBeenCalledOnce();
+  });
+
+  it("leaves a guest's copy as it is: it is the host's song", async () => {
+    const onEdited = vi.fn();
+    setup({ onEdited });
+    await act(async () => latest.bridge!.begin(false));
+    theirEdit();
+    expect(lanesNow().audio.lanes[1]!.name).toBe("Keys");
+    expect(lanesNow().edited).toBe(false);
+    expect(onEdited).not.toHaveBeenCalled();
   });
 });

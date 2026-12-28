@@ -1,17 +1,18 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 
-import { ScoreWorkspace } from "@/components/score/score-workspace";
+import { SAVE_DELAY_MS, ScoreWorkspace } from "@/components/score/score-workspace";
+import { Toaster } from "@/components/ui/sonner";
 import type { ScoreDocument } from "@/hooks/use-score-document";
 import { fileKey } from "@/lib/score/format";
 import { addStemsToTab } from "@/lib/stems/lane-targets";
 import type { StemLaneItem } from "@/lib/stems/stem-lanes";
-import type { StemKindId } from "@/lib/tauri";
+import type { MenuAction, StemKindId } from "@/lib/tauri";
 import { mixFromScore } from "@/lib/score/mixer";
 import { parseScore } from "@/lib/score/score";
 import { FakeScorePlayer } from "@/test/fake-score-player";
 import { renderWithProviders } from "@/test/render";
 import { fixtureBytes } from "@/test/score";
-import { mockTauri } from "@/test/tauri";
+import { backend, emitMenuAction, mockTauri } from "@/test/tauri";
 
 vi.mock("@/lib/score/player", async () => ({
   ScorePlayer: (await import("@/test/fake-score-player")).FakeScorePlayer,
@@ -230,5 +231,92 @@ describe("ScoreWorkspace stems as audio lanes", () => {
     const { unmount } = await open();
     unmount();
     expect(() => addStemsToTab(41, { engine: "fast" }, stems("bass"))).toThrow("not open any more");
+  });
+});
+
+/** Audio lanes are unsaved changes of the tab until Save (#280). */
+describe("ScoreWorkspace audio lanes as unsaved changes", () => {
+  const menu = (action: MenuAction) => act(() => emitMenuAction(action));
+  const wait = (ms: number) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+
+  async function open() {
+    const calls = mockTauri();
+    const bytes = fixtureBytes("practice-song.gp");
+    const { score, summary } = parseScore(bytes);
+    const song: ScoreDocument = {
+      id: 7,
+      name: "practice-song.gp",
+      path: null,
+      fileKey: await fileKey(bytes),
+      score,
+      summary,
+      mix: mixFromScore(summary),
+    };
+    const onEditedChange = vi.fn();
+    const onSaved = vi.fn();
+    const utils = renderWithProviders(
+      <>
+        <ScoreWorkspace
+          song={song}
+          onOpen={vi.fn()}
+          onEditedChange={onEditedChange}
+          onSaved={onSaved}
+        />
+        <Toaster />
+      </>,
+    );
+    FakeScorePlayer.last.becomeReady();
+    return { ...utils, song, calls, onEditedChange, onSaved };
+  }
+
+  it("a new lane turns on Edit Mode and marks the tab unsaved", async () => {
+    const { onEditedChange } = await open();
+    expect(screen.queryByRole("toolbar", { name: "Edit" })).toBeNull();
+
+    await menu("add-audio-lane");
+
+    await screen.findByTestId(/^lane-row-/);
+    expect(await screen.findByRole("toolbar", { name: "Edit" })).toBeInTheDocument();
+    expect(onEditedChange).toHaveBeenLastCalledWith(true);
+    expect(screen.getByText("Edited")).toBeInTheDocument();
+  });
+
+  it("a score undo back to the saved score keeps the lane changes unsaved", async () => {
+    const { user, onEditedChange } = await open();
+    await menu("add-audio-lane");
+    await screen.findByRole("toolbar", { name: "Edit" });
+    const score = screen.getByRole("region", { name: /^Score:/ });
+    await waitFor(() => expect(score).toHaveFocus());
+    await user.keyboard("5");
+    onEditedChange.mockClear();
+
+    // The score is back as it was saved; the new lane is still there.
+    await menu("undo");
+
+    expect(onEditedChange).toHaveBeenCalled();
+    expect(onEditedChange).toHaveBeenLastCalledWith(true);
+    expect(onEditedChange).not.toHaveBeenCalledWith(false);
+    expect(screen.getByText("Edited")).toBeInTheDocument();
+    expect(screen.getAllByTestId(/^lane-row-/)).toHaveLength(1);
+  });
+
+  it("keeps the lanes out of the autosaved mix until Save stores them with the file", async () => {
+    const { song, onEditedChange, onSaved } = await open();
+    await menu("add-audio-lane");
+    await screen.findByTestId(/^lane-row-/);
+
+    // The mixer keeps saving itself, but without the lanes: Discard really discards them.
+    await wait(SAVE_DELAY_MS + 100);
+    const kept = backend.mixes.get(song.fileKey!);
+    expect(kept).toBeDefined();
+    expect(kept).not.toHaveProperty("audio");
+
+    backend.saveResult = "/songs/mine.gp";
+    await menu("save-as");
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(backend.projectSettings.get("/songs/mine.gp")?.audio?.lanes).toHaveLength(1);
+    expect(onEditedChange).toHaveBeenLastCalledWith(false);
+    await waitFor(() => expect(screen.queryByText("Edited")).not.toBeInTheDocument());
   });
 });

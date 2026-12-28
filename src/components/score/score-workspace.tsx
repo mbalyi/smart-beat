@@ -34,6 +34,7 @@ import { ScoreLanesBand } from "@/components/audio-lanes/score-lanes-band";
 import { StudioView } from "@/components/audio-lanes/studio-view";
 import { useScoreBarBounds } from "@/components/audio-lanes/use-score-bar-bounds";
 import { useAudioLanes } from "@/components/audio-lanes/use-audio-lanes";
+import { autosavedMix, lanesPart, type SavedLanes } from "@/lib/audio-lanes/saved-lanes";
 import { fileNameOf, sourceEntries, type LaneSharing } from "@/lib/audio-lanes/collab";
 import { useRecordAudio } from "@/components/audio-lanes/use-record-audio";
 import { ArmedLaneBar } from "@/components/audio-lanes/armed-lane-bar";
@@ -417,8 +418,16 @@ function storeInstrumentView(shown: boolean) {
   }
 }
 
-/** Saves the mix shortly after it changes, and right away when the song closes. */
-function useSavedMix(song: ScoreDocument, mix: MixerSettings, enabled: boolean) {
+/**
+ * Saves the mix shortly after it changes, and right away when the song closes. The lanes go in
+ * as they were last saved (`savedLanes`), never as they are being edited.
+ */
+function useSavedMix(
+  song: ScoreDocument,
+  mix: MixerSettings,
+  enabled: boolean,
+  savedLanes: SavedLanes,
+) {
   const pending = useRef<MixerSettings | null>(null);
 
   const flush = useEffectEvent(() => {
@@ -432,10 +441,10 @@ function useSavedMix(song: ScoreDocument, mix: MixerSettings, enabled: boolean) 
 
   useEffect(() => {
     if (!enabled || mix === song.mix) return;
-    pending.current = mix;
+    pending.current = autosavedMix(mix, savedLanes);
     const timer = setTimeout(flush, SAVE_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [enabled, mix, song.mix]);
+  }, [enabled, mix, song.mix, song.fileKey, savedLanes]);
 
   useEffect(() => () => flush(), []);
 }
@@ -851,7 +860,13 @@ export function ScoreWorkspace({
     score.tracks.every((t, i) => t === originalTracks[i]);
   // Only the desktop app can store settings, and only for the file's own tracks.
   const saved = isTauri() && song.fileKey !== null && sameTracks;
-  useSavedMix(song, mix, saved);
+  /** The lanes as the song was opened or last saved: what the kept mix holds (#280). */
+  const [savedLanes, setSavedLanes] = useState<SavedLanes>(() => lanesPart(song.mix));
+  useSavedMix(song, mix, saved, savedLanes);
+  /** Whether the lanes changed since the last save (set once the lanes are known, below). */
+  const lanesEdited = useRef<() => boolean>(() => false);
+  /** A save stored the lanes too: they are no unsaved change any more (set below). */
+  const lanesSaved = useRef<() => void>(() => {});
 
   const m4aSupported = useM4aSupport();
   const pdfSupported = usePdfSupport();
@@ -864,7 +879,12 @@ export function ScoreWorkspace({
       if (!player) return Promise.reject(new Error("The score is not ready yet."));
       return player.renderAudio(onProgress);
     },
-    onSaved: (saved) => onSaved?.(saved),
+    onSaved: (saved) => {
+      // The lanes went into the file with the rest: the kept mix has them from now on.
+      setSavedLanes(lanesPart(mixRef.current));
+      lanesSaved.current();
+      onSaved?.(saved);
+    },
     onEditedChange,
     onReload: onReloadFromDisk,
   });
@@ -1271,8 +1291,9 @@ export function ScoreWorkspace({
       stack: stackArg(reconcileStack(stackRef.current, score.tracks, shown)),
     });
     dispatchPractice({ type: "bar-count", count: score.masterBars.length });
-    // Right away (not in an effect): a New or Open right after an edit must ask first.
-    onEditedChange?.(editor.edited);
+    // Right away (not in an effect): a New or Open right after an edit must ask first. Lane
+    // changes count too: a score undo back to the saved score leaves them unsaved (#280).
+    onEditedChange?.(editor.edited || lanesEdited.current());
   });
 
   const onCursorChange = useEffectEvent(() => updateOverlay());
@@ -2088,7 +2109,17 @@ export function ScoreWorkspace({
       const end = Math.min(last, Math.max(start, Math.ceil(barAt(range.endMs)) - 1));
       loopBars(start, end);
     },
+    // Lane changes are unsaved changes of the tab (#280).
+    onEdited: () => onEditedChange?.(true),
+    // Adding audio (a lane, an import, a drop, a sample, a recording, stems) turns Edit Mode on.
+    onAudioAdded: () => {
+      if (tabsHiddenRef.current || together.readOnly) return;
+      if (practiceView) leavePracticeView();
+      setEditing(true);
+    },
   });
+  lanesEdited.current = lanes.isEdited;
+  lanesSaved.current = lanes.markSaved;
   // While stopped, the edit cursor is where playback is: a seek or a pause moves it along, so
   // Split and Paste work at the line the user sees.
   // The shared lanes' files and which of them are open here: the session moves what is missing.
@@ -2211,8 +2242,8 @@ export function ScoreWorkspace({
           : `This tab has room for ${free} more audio ${free === 1 ? "track" : "tracks"} (up to ${MAX_LANES}), and ${items.length} were chosen.`,
       );
     }
+    // The lanes report the change (and turn Edit Mode on) themselves.
     lanes.apply((audio) => addStemLanes(audio, stemSong, items));
-    onEditedChange?.(true);
   });
   useEffect(() => registerStemLaneTarget(song.id, (...args) => takeStems(...args)), [song.id]);
   // A lane's eye shows it under the tabs in the continuous layout, on the bars as drawn there.
@@ -3636,7 +3667,7 @@ export function ScoreWorkspace({
             ? {
                 current: song.encoding,
                 choice: song.encodingChoice ?? "auto",
-                edited: editor.edited,
+                edited: editor.edited || lanes.edited,
                 onChange: onReopenWithEncoding,
               }
             : undefined
@@ -3684,7 +3715,7 @@ export function ScoreWorkspace({
           record={recordButton}
           editing={editing}
           onToggleEditing={toggleEditing}
-          edited={editor.edited}
+          edited={editor.edited || lanes.edited}
           undoLabel={editor.undoLabel}
           redoLabel={editor.redoLabel}
           onUndo={() => {
