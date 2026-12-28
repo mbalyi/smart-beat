@@ -71,7 +71,10 @@ describe("share icons on file rows", () => {
         onOpenFile={vi.fn()}
         onNewSong={vi.fn()}
         onShowShortcuts={vi.fn()}
-        recent={["/Users/me/Songs/riff.gp5", "drive:abc"]}
+        recent={[
+          { path: "/Users/me/Songs/riff.gp5", openedAt: 2 },
+          { path: "drive:abc", openedAt: 1 },
+        ]}
         onOpenRecent={vi.fn()}
       />,
     );
@@ -153,11 +156,11 @@ describe("share icons on file rows", () => {
         onOpenFile={vi.fn()}
         onNewSong={vi.fn()}
         onShowShortcuts={vi.fn()}
-        recent={["/Users/me/Songs/riff.gp5"]}
+        recent={[{ path: "/Users/me/Songs/riff.gp5", openedAt: 1 }]}
         onOpenRecent={vi.fn()}
       />,
     );
-    await screen.findByRole("button", { name: /riff\.gp5/ });
+    await screen.findByRole("button", { name: /^riff\.gp5/ });
     expect(screen.queryByTestId("share-button")).not.toBeInTheDocument();
   });
 });

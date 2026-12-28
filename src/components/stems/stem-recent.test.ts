@@ -8,7 +8,9 @@ const stem = (id: string, createdAtMs: number, lastOpened: number | null = null)
   createdAtMs,
   lastOpened,
 });
-const paths = (count: number) => Array.from({ length: count }, (_, i) => `/Songs/s${i}.gp5`);
+/** Songs opened at `time`, `time - 1`, ... (newest first, as `load_recent_entries` lists them). */
+const songs = (count: number, time = 0) =>
+  Array.from({ length: count }, (_, i) => ({ path: `/Songs/s${i}.gp5`, openedAt: time - i }));
 const label = (entry: ReturnType<typeof recentEntries>[number]) =>
   entry.kind === "stem" ? `stem:${entry.song.id}` : entry.path;
 
@@ -18,34 +20,59 @@ describe("recentEntries", () => {
     expect(lastUsed(stem("a", 100, 900))).toBe(900);
   });
 
-  it("puts the separated songs first, the most recently used on top, then the songs in order", () => {
-    const entries = recentEntries(paths(2), [stem("a", 100), stem("b", 50, 500), stem("c", 300)]);
+  it("mixes tabs and separated songs by the time each was last used, newest first", () => {
+    const tabs = [
+      { path: "/Songs/new.gp5", openedAt: 1000 },
+      { path: "/Songs/mid.gp5", openedAt: 400 },
+      { path: "/Songs/old.gp5", openedAt: 10 },
+    ];
+    const entries = recentEntries(tabs, [stem("a", 100), stem("b", 50, 500), stem("c", 300)]);
     expect(entries.map(label)).toEqual([
+      "/Songs/new.gp5",
       "stem:b",
+      "/Songs/mid.gp5",
       "stem:c",
       "stem:a",
-      "/Songs/s0.gp5",
-      "/Songs/s1.gp5",
+      "/Songs/old.gp5",
     ]);
   });
 
-  it("keeps room for five songs and stops at ten cards", () => {
-    const many = Array.from({ length: 8 }, (_, i) => stem(`m${i}`, i));
-    const entries = recentEntries(paths(10), many);
-    expect(entries).toHaveLength(RECENT_CARDS);
-    expect(entries.filter((entry) => entry.kind === "stem")).toHaveLength(5);
-    expect(entries.filter((entry) => entry.kind === "song")).toHaveLength(5);
+  it("no longer puts separated songs first: a tab opened after them comes before them", () => {
+    const entries = recentEntries([{ path: "/Songs/x.gp5", openedAt: 2000 }], [stem("a", 1000)]);
+    expect(entries.map(label)).toEqual(["/Songs/x.gp5", "stem:a"]);
   });
 
-  it("lets separated songs fill the room where there are few songs", () => {
-    const many = Array.from({ length: 12 }, (_, i) => stem(`m${i}`, i));
-    expect(recentEntries(paths(2), many)).toHaveLength(RECENT_CARDS);
-    expect(recentEntries(paths(2), many).filter((e) => e.kind === "stem")).toHaveLength(8);
-    expect(recentEntries([], many).filter((e) => e.kind === "stem")).toHaveLength(10);
+  it("keeps the tabs in their own order, the order of File › Open Recent", () => {
+    const tabs = [
+      { path: "/Songs/b.gp5", openedAt: 500 },
+      { path: "/Songs/a.gp5", openedAt: 500 },
+    ];
+    expect(recentEntries(tabs, [stem("s", 500)]).map(label)).toEqual([
+      "/Songs/b.gp5",
+      "/Songs/a.gp5",
+      "stem:s",
+    ]);
+  });
+
+  it("stops at ten cards: the oldest of either kind drop off", () => {
+    const many = Array.from({ length: 8 }, (_, i) => stem(`m${i}`, 1000 + i));
+    const entries = recentEntries(songs(10, 2000), many);
+    expect(entries).toHaveLength(RECENT_CARDS);
+    // The songs are all newer: no room is kept for separated songs any more.
+    expect(entries.filter((entry) => entry.kind === "stem")).toHaveLength(0);
+    const older = recentEntries(songs(10, 500), many);
+    expect(older.filter((entry) => entry.kind === "stem")).toHaveLength(8);
+    expect(older.filter((entry) => entry.kind === "song")).toHaveLength(2);
+    expect(
+      recentEntries(
+        [],
+        Array.from({ length: 12 }, (_, i) => stem(`m${i}`, i)),
+      ),
+    ).toHaveLength(RECENT_CARDS);
   });
 
   it("shows only the songs when nothing was separated", () => {
-    expect(recentEntries(paths(3), []).map(label)).toEqual(paths(3));
+    expect(recentEntries(songs(3), []).map(label)).toEqual(songs(3).map((s) => s.path));
     expect(recentEntries([], [])).toEqual([]);
   });
 });

@@ -153,7 +153,6 @@ async function savedMix(key: string, path?: string): Promise<MixerSettings | nul
   }
 }
 
-/** Adds (or removes) a song in the recent files list; never fails the open. */
 /** How to read a path: a local file, or a cloud item whose name the backend reports. */
 function cloudReaders(path: string): Pick<Source, "read" | "nameAfterRead"> {
   return isCloudItem(path)
@@ -161,12 +160,22 @@ function cloudReaders(path: string): Pick<Source, "read" | "nameAfterRead"> {
     : { read: () => readScoreFile(path) };
 }
 
-async function rememberRecent(path: string, add: boolean, changed: () => void) {
+/**
+ * Adds (or removes) a song in the recent files list; never fails the open. Resolves to the new
+ * list, or null when it could not be changed.
+ */
+async function rememberRecent(
+  path: string,
+  add: boolean,
+  changed: () => void,
+): Promise<string[] | null> {
   try {
-    await (add ? addRecentFile(path) : removeRecentFile(path));
+    const list = await (add ? addRecentFile(path) : removeRecentFile(path));
     changed();
+    return list;
   } catch (error) {
     console.warn("Could not update the recent files", error);
+    return null;
   }
 }
 
@@ -195,6 +204,35 @@ export function useScoreDocuments() {
     setActiveId(song.id);
   }, []);
 
+  /**
+   * The path at the top of the recent list as this hook last left it, or null when unknown or
+   * when something else (a separated song) was used since: switching to that tab again then
+   * needs no new stamp.
+   */
+  const recentFirst = useRef<string | null>(null);
+  const remember = useCallback(async (path: string, add: boolean) => {
+    const list = await rememberRecent(path, add, () => setRecentsVersion((v) => v + 1));
+    if (list) recentFirst.current = list[0] ?? null;
+  }, []);
+
+  /**
+   * Shows a tab (or none: the start screen). A saved tab moves to the front of Recent (#275)
+   * unless it is there already.
+   */
+  const activate = useCallback(
+    (id: number | null) => {
+      setActiveId(id);
+      const path = id === null ? null : songsRef.current.find((s) => s.id === id)?.path;
+      if (path && path !== recentFirst.current) void remember(path, true);
+    },
+    [remember],
+  );
+
+  /** A separated song was used: the next switch to a tab moves the tab to the front again. */
+  const otherUsed = useCallback(() => {
+    recentFirst.current = null;
+  }, []);
+
   /** Where each open song was read from, to read it again (Reopen with encoding). */
   const sources = useRef(new Map<number, Source>());
 
@@ -205,7 +243,7 @@ export function useScoreDocuments() {
       // Opening a song that is already open shows its tab.
       const already = path && !replace ? songsRef.current.find((s) => s.path === path) : undefined;
       if (already) {
-        setActiveId(already.id);
+        activate(already.id);
         return true;
       }
       const id = ++counter.current;
@@ -262,12 +300,12 @@ export function useScoreDocuments() {
         }
         track("open_file", name.split(".").pop());
         if (path && isCloudItem(path)) rememberCloudName(path, name);
-        if (path) await rememberRecent(path, true, () => setRecentsVersion((v) => v + 1));
+        if (path) await remember(path, true);
         return true;
       } catch (error) {
         // A file that is gone is not worth offering again.
         if (path && isCommandError(error) && error.kind === "not-found") {
-          await rememberRecent(path, false, () => setRecentsVersion((v) => v + 1));
+          await remember(path, false);
         }
         // A cloud tab that can't be reached right now stays in the recent list.
         toast.error(`Couldn't open “${name}”`, {
@@ -278,7 +316,7 @@ export function useScoreDocuments() {
         return false;
       }
     },
-    [add],
+    [activate, add, remember],
   );
 
   const openPath = useCallback(
@@ -435,18 +473,24 @@ export function useScoreDocuments() {
    * its content hash is `saved.fileKey`. The same document, so the workspace
    * stays open.
    */
-  const markSaved = useCallback((id: number, saved: SavedAs) => {
-    // Read again from where it was saved.
-    const { path } = saved;
-    if (path) {
-      sources.current.set(id, { name: saved.name, path, ...cloudReaders(path) });
-    }
-    setSongs((list) =>
-      list.map((song) =>
-        song.id === id ? { ...song, ...saved, isNew: false, unsaved: false } : song,
-      ),
-    );
-  }, []);
+  const markSaved = useCallback(
+    (id: number, saved: SavedAs) => {
+      // Read again from where it was saved.
+      const { path } = saved;
+      const before = songsRef.current.find((song) => song.id === id)?.path ?? null;
+      if (path) {
+        sources.current.set(id, { name: saved.name, path, ...cloudReaders(path) });
+        // A first save, or Save As to another file, puts the file in Recent (#275).
+        if (path !== before) void remember(path, true);
+      }
+      setSongs((list) =>
+        list.map((song) =>
+          song.id === id ? { ...song, ...saved, isNew: false, unsaved: false } : song,
+        ),
+      );
+    },
+    [remember],
+  );
 
   /** Reads an open Guitar Pro 3–5 song again with another text encoding (#53). */
   const reopenWithEncoding = useCallback(
@@ -492,7 +536,8 @@ export function useScoreDocuments() {
   return {
     songs,
     song,
-    activate: setActiveId,
+    activate,
+    otherUsed,
     close,
     closeAll,
     openPath,
