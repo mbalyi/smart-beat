@@ -8,6 +8,7 @@ pub mod cloud_folder;
 mod commands;
 pub mod crash_reports;
 pub mod crash_scrub;
+pub mod default_app;
 #[cfg(test)]
 mod dotenv;
 pub mod error;
@@ -175,6 +176,8 @@ pub fn setup<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             commands::read_score_file,
             open_file::take_pending_open_files,
             open_file::take_pending_stem_bundles,
+            default_app::midi_default_app,
+            default_app::make_midi_default_app,
             commands::score_file_stamp,
             commands::write_score_file,
             commands::get_cloud_folder,
