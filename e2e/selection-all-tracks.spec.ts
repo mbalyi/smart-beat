@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 
 import {
   editorStatus,
+  emitMenuAction,
   expect,
   newSong,
   openSong,
@@ -39,8 +40,7 @@ async function openStacked(app: Page, { edit = true } = {}) {
 
 /** Selects `beats` guitar beats from the start of bar `bar` (1-based) with Shift+Arrow. */
 async function selectFrom(app: Page, bar: number, beats: number) {
-  await scoreRegion(app).focus();
-  await app.keyboard.press("Home");
+  await toBar1(app);
   for (let i = 1; i < bar; i++) await app.keyboard.press("ControlOrMeta+ArrowRight");
   await expect.poll(() => editorStatus(app)).toMatch(new RegExp(`^Bar ${bar}, beat 1`));
   await app.keyboard.down("Shift");
@@ -48,6 +48,17 @@ async function selectFrom(app: Page, bar: number, beats: number) {
   await app.keyboard.up("Shift");
   await expect(app.getByTestId("edit-selection")).not.toHaveCount(0);
 }
+
+/** Puts the cursor on the first beat of bar 1 (the score has no Home key). */
+async function toBar1(app: Page) {
+  await scoreRegion(app).focus();
+  await app.keyboard.press("ArrowLeft"); // ends a selection
+  for (let i = 0; i < 6; i++) await app.keyboard.press("ControlOrMeta+ArrowLeft");
+  await expect.poll(() => editorStatus(app)).toMatch(/^Bar 1, beat 1/);
+}
+
+/** ⌘Z / Ctrl+Z: the desktop app undoes through the native Edit menu (Rust forwards the shortcut). */
+const undo = (app: Page) => emitMenuAction(app, "undo");
 
 /** Opens the score's right-click menu over the selection. */
 async function openMenu(app: Page) {
@@ -132,7 +143,7 @@ test.describe("the selection on all tracks (#278)", () => {
       .toBe(before.length - GUITAR_BAR - BASS_BAR);
     await expect(app.getByRole("button", { name: /^Undo/ })).toBeEnabled();
 
-    await app.keyboard.press("ControlOrMeta+z");
+    await undo(app);
     await expect.poll(() => tabNumbers(app)).toEqual(before);
   });
 
@@ -146,7 +157,7 @@ test.describe("the selection on all tracks (#278)", () => {
     await openMenu(app);
     await menuItem(app, "Delete").click();
     await expect.poll(async () => (await tabNumbers(app)).length).toBe(before.length - GUITAR_BAR);
-    await app.keyboard.press("ControlOrMeta+z");
+    await undo(app);
     await expect.poll(() => tabNumbers(app)).toEqual(before);
 
     await selectFrom(app, 2, 4);
@@ -168,9 +179,7 @@ test.describe("the selection on all tracks (#278)", () => {
     await menuItem(app, "Copy all tracks").click();
 
     // Pasted from bar 4 on: bar 4 is written over, and a fifth bar is added for the rest.
-    await scoreRegion(app).focus();
-    await app.keyboard.press("ArrowRight"); // ends the selection
-    await app.keyboard.press("Home");
+    await toBar1(app);
     for (let i = 0; i < 3; i++) await app.keyboard.press("ControlOrMeta+ArrowRight");
     await expect.poll(() => editorStatus(app)).toMatch(/^Bar 4, beat 1/);
     await app.keyboard.press("ControlOrMeta+v");
@@ -182,7 +191,7 @@ test.describe("the selection on all tracks (#278)", () => {
     await expect.poll(() => editorStatus(app)).toMatch(/^Bar 5/);
 
     // One undo step takes the paste and the added bar away.
-    await app.keyboard.press("ControlOrMeta+z");
+    await undo(app);
     await expect.poll(() => tabNumbers(app)).toEqual(before);
   });
 

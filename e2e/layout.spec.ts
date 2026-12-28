@@ -277,7 +277,7 @@ test.describe("song layout (#35)", () => {
     // Tab strip → palette → score, in reading order.
     await app.getByRole("button", { name: "New song" }).focus();
     await app.keyboard.press(tab);
-    await expect(app.getByRole("button", { name: /^Key signature/ })).toBeFocused();
+    await expect(app.getByRole("button", { name: /^Clef/ })).toBeFocused();
 
     // The track list rows are reachable and operable.
     await app.getByRole("button", { name: "Mute Guitar" }).focus();

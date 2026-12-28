@@ -44,7 +44,10 @@ async function pickOrnament(app: Page, name: string) {
   await effects(app)
     .getByRole("button", { name: /^Ornament/ })
     .click();
-  await app.getByRole("group", { name: "Ornament" }).getByRole("button", { name }).click();
+  await app
+    .getByRole("group", { name: "Ornament" })
+    .getByRole("button", { name, exact: true })
+    .click();
 }
 
 test.describe("mordents and turns (#276)", () => {
@@ -66,7 +69,9 @@ test.describe("mordents and turns (#276)", () => {
       .getByRole("button", { name: /^Ornament/ })
       .click();
     await expect(
-      app.getByRole("group", { name: "Ornament" }).getByRole("button", { name: "Turn" }),
+      app
+        .getByRole("group", { name: "Ornament" })
+        .getByRole("button", { name: "Turn", exact: true }),
     ).toHaveAttribute("aria-pressed", "true");
     await app.keyboard.press("Escape");
 
