@@ -12,6 +12,7 @@ import {
   useReducer,
   useRef,
   useState,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 import { CircleIcon, XIcon } from "lucide-react";
@@ -1961,7 +1962,18 @@ export function ScoreWorkspace({
   }, [together.isGuest]);
   // A guest that may not edit is told so, the same way wherever the edit was refused (#271).
   const readOnlyLive = together.edit.live;
+  // A guest may ask the host for edit access from that toast, when the host's app takes requests (#274).
+  const canAsk = together.edit.canAsk;
+  const asking = together.edit.asking;
+  const askForEdit = together.edit.ask;
   const showReadOnlyToast = useCallback(() => {
+    if (asking) {
+      toast.info("You can view this tab.", {
+        description: "You asked the host for edit access. Wait for their answer.",
+        id: "together-readonly",
+      });
+      return;
+    }
     toast.info(
       readOnlyLive ? "You can view this tab." : "You follow the host's tab, so it is read-only.",
       {
@@ -1969,9 +1981,72 @@ export function ScoreWorkspace({
           ? "The host decides who can edit it."
           : "Leave the Practice together session to edit your own copy.",
         id: "together-readonly",
+        ...(canAsk && {
+          action: {
+            label: "Request edit access",
+            onClick: (event: MouseEvent<HTMLButtonElement>) => {
+              // The toast stays and says the request went out.
+              event.preventDefault();
+              askForEdit();
+              toast.info("Request sent", {
+                description:
+                  "The host decides whether you can edit. You will see their answer here.",
+                id: "together-readonly",
+                action: undefined,
+              });
+            },
+          },
+        }),
       },
     );
-  }, [readOnlyLive]);
+  }, [readOnlyLive, canAsk, asking, askForEdit]);
+  // The host's answer to this guest's request.
+  const lastAnswer = together.edit.lastAnswer;
+  useEffect(() => {
+    if (!lastAnswer) return;
+    if (lastAnswer.ok) {
+      toast.success("You can edit now", {
+        description: "The host let you edit the tab.",
+        id: "together-readonly",
+      });
+    } else {
+      toast.info("The host said no. You can ask again in a minute.", { id: "together-readonly" });
+    }
+  }, [lastAnswer]);
+  // The host is asked for edit access, also with the Practice together dialog closed (#274).
+  const editRequests = together.edit.requests;
+  const answerRequest = together.edit.answerRequest;
+  // A toast outlives a move to another tab: its buttons answer through the editing there is now.
+  const answerRef = useRef(answerRequest);
+  const shownRequests = useRef(new Set<string>());
+  useEffect(() => {
+    answerRef.current = answerRequest;
+    const ids = new Set(editRequests.map((request) => request.id));
+    for (const request of editRequests) {
+      if (shownRequests.current.has(request.id)) continue;
+      shownRequests.current.add(request.id);
+      toast.info(`${request.name} wants to edit`, {
+        description: "Let them edit the tab with you?",
+        id: `together-ask-${request.id}`,
+        duration: Infinity,
+        action: { label: "Allow", onClick: () => answerRef.current(request.id, true) },
+        cancel: { label: "Deny", onClick: () => answerRef.current(request.id, false) },
+      });
+    }
+    // Answered from anywhere, or dropped (the player left or may edit now): the toast goes.
+    for (const id of [...shownRequests.current]) {
+      if (ids.has(id)) continue;
+      shownRequests.current.delete(id);
+      toast.dismiss(`together-ask-${id}`);
+    }
+  }, [editRequests, answerRequest]);
+  useEffect(() => {
+    const shown = shownRequests.current;
+    return () => {
+      for (const id of shown) toast.dismiss(`together-ask-${id}`);
+      shown.clear();
+    };
+  }, []);
   // A guest that may not edit follows the host's tab, so it is not edited here (the host's edits come over).
   const [wasReadOnly, setWasReadOnly] = useState(false);
   if (!!together.readOnly !== wasReadOnly) {

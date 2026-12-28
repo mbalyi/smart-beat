@@ -205,7 +205,16 @@ export class EditGrants {
   /** Forgets the player's setting (kicked or banned): back to the default when it comes back. */
   drop(id: string): void {
     this.own.delete(id);
+    this.asking.delete(id);
   }
+
+  /**
+   * Players who asked for edit access and wait for the host's answer (#274), in the order they
+   * asked. Kept here with the grants, so a request outlasts a move to another tab.
+   */
+  readonly asking = new Set<string>();
+  /** When the host last said no to a player (by the editing's clock): it may ask again later. */
+  readonly deniedAt = new Map<string, number>();
 }
 
 export interface HostRoomOptions {

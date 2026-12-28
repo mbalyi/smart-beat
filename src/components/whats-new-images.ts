@@ -22,6 +22,7 @@ const HOME_CARD: Record<string, HomeCard> = {
   // 1.4
   "midi-lanes": "Audio tracks & editing",
   "practice-together-sync": "Practice together",
+  "practice-together-edit-access": "Practice together",
   "crash-reports-default": "Open, play and practice",
   "lane-record": "Audio tracks & editing",
   "lane-band-parity": "Audio tracks & editing",

@@ -13,6 +13,32 @@ describe("protocol: editing together", () => {
     expect(CAPABILITIES).toContain("edit");
   });
 
+  it("advertises asking for edit access (#274)", () => {
+    expect(CAPABILITIES).toContain("ask-edit");
+  });
+
+  it("carries a request for edit access and its answer", () => {
+    const bodies: EditBody[] = [
+      { k: "ask" },
+      { k: "ask-answer", ok: true },
+      { k: "ask-answer", ok: false, retryMs: 60_000 },
+      { k: "ask-answer", ok: false, retryMs: 0 },
+    ];
+    for (const body of bodies) expect(roundTrip(body)?.msg).toEqual({ type: "edit", body });
+  });
+
+  it("drops a malformed answer to a request", () => {
+    for (const body of [
+      { k: "ask-answer" },
+      { k: "ask-answer", ok: "yes" },
+      { k: "ask-answer", ok: false, retryMs: "60" },
+      { k: "ask-answer", ok: false, retryMs: -1 },
+      { k: "ask-answer", ok: false, retryMs: Number.MAX_SAFE_INTEGER },
+    ]) {
+      expect(roundTrip(body)).toBeNull();
+    }
+  });
+
   it("carries every kind of edit message", () => {
     const bodies: EditBody[] = [
       { k: "ops", ops: [{ t: "set", u: "a", d: { fret: 3 } }], from: "host", seq: 4 },

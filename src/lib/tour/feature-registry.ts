@@ -42,6 +42,13 @@ export const FEATURE_REGISTRY: readonly FeatureEntry[] = [
     since: "1.4.0",
   },
   {
+    id: "practice-together-edit-access",
+    title: "Choose who edits in Practice together",
+    summary:
+      "Players join a Practice together session view-only. As the host, set View or Edit for each player, or turn on Allow everyone to edit. A player who wants to edit picks Request edit access, and you answer with Allow or Deny, even with the dialog closed.",
+    since: "1.4.0",
+  },
+  {
     id: "crash-reports-default",
     title: "Crash reports are on by default",
     summary:

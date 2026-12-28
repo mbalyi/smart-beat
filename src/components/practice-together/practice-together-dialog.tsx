@@ -798,6 +798,8 @@ function PlayStep({ together, onClose }: { together: PracticeTogether; onClose: 
                     key={peer.id}
                     peer={peer}
                     access={editAccess(together, peer.id)}
+                    asks={together.edit.requests.some((request) => request.id === peer.id)}
+                    onAnswer={(ok) => together.edit.answerRequest(peer.id, ok)}
                     onKick={() => setConfirm({ peer, how: "kick" })}
                     onBan={() => setConfirm({ peer, how: "ban" })}
                   />
@@ -893,7 +895,11 @@ function PlayStep({ together, onClose }: { together: PracticeTogether; onClose: 
                 {together.edit.editable
                   ? "You can edit the tab along with the host. Your undo only takes back your own edits."
                   : together.edit.live
-                    ? "You can view the tab. The host decides who can edit it."
+                    ? together.edit.asking
+                      ? "You can view the tab. You asked the host for edit access."
+                      : together.edit.canAsk
+                        ? "You can view the tab. The host decides who can edit it: try an edit, then choose Request edit access."
+                        : "You can view the tab. The host decides who can edit it."
                     : "You follow the host's tab."}
               </p>
             )}
@@ -1004,11 +1010,16 @@ function AccessToggle({ name, access }: { name: string; access: EditAccess }) {
 function GuestRow({
   peer,
   access,
+  asks = false,
+  onAnswer,
   onKick,
   onBan,
 }: {
   peer: PeerInfo;
   access: EditAccess | null;
+  /** The guest asked for edit access and waits for the host's answer (#274). */
+  asks?: boolean;
+  onAnswer?: (ok: boolean) => void;
   onKick: () => void;
   onBan: () => void;
 }) {
@@ -1059,6 +1070,31 @@ function GuestRow({
           </Button>
         </Tip>
       </span>
+      {asks && (
+        <span
+          className="flex basis-full flex-wrap items-center justify-end gap-2"
+          data-testid="edit-request"
+        >
+          <span className="text-sm font-medium">Wants to edit</span>
+          <Button
+            type="button"
+            size="sm"
+            aria-label={`Allow ${peer.name} to edit`}
+            onClick={() => onAnswer?.(true)}
+          >
+            Allow
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-label={`Deny ${peer.name}`}
+            onClick={() => onAnswer?.(false)}
+          >
+            Deny
+          </Button>
+        </span>
+      )}
     </li>
   );
 }

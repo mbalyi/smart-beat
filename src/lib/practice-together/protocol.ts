@@ -19,6 +19,8 @@ export const CAPABILITIES = [
   "lanes",
   /** Pause and Stop act at once on the guest, without a lead time or an answer (#258). */
   "halt",
+  /** A view-only guest may ask the host for edit access, and the host answers (#274). */
+  "ask-edit",
 ] as const;
 
 /** One piece of a shared tab is this many bytes (about 11 K characters as base64, under a frame). */
@@ -203,6 +205,13 @@ export type EditBody =
   | { k: "live"; seq: number }
   /** Guest to host: take the tab again (an edit could not be described, or the copies differ). */
   | { k: "resync" }
+  /** Guest to host: "may I edit?" (only to a host with "ask-edit"; one pending request per seat). */
+  | { k: "ask" }
+  /**
+   * Host to guest: the answer to an `ask`. A yes comes with `rights canEdit:true`; a no says in
+   * `retryMs` how long until the guest may ask again.
+   */
+  | { k: "ask-answer"; ok: boolean; retryMs?: number }
   /** Where a player's cursor is (a guest to the host, and the host to the others with who). */
   | { k: "presence"; cur: Presence | null; who?: string; name?: string; hue?: number };
 
@@ -317,7 +326,14 @@ function validEdit(b: unknown): b is EditBody {
     case "live":
       return isNumber(b.seq);
     case "resync":
+    case "ask":
       return true;
+    case "ask-answer":
+      return (
+        typeof b.ok === "boolean" &&
+        (b.retryMs === undefined ||
+          (isNumber(b.retryMs) && b.retryMs >= 0 && b.retryMs <= 24 * 60 * 60 * 1000))
+      );
     case "presence":
       return (
         (b.cur === null || validPresence(b.cur)) &&

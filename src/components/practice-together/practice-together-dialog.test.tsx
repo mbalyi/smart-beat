@@ -709,6 +709,18 @@ describe("PracticeTogetherDialog: several players", () => {
     expect(ann).toBeDisabled();
   });
 
+  it("shows a player's request for edit access with Allow and Deny (#274)", async () => {
+    const edit = { ...editing(), requests: [{ id: "ann", name: "Ann" }], answerRequest: vi.fn() };
+    const { user } = renderDialog(together({ state: crowd(), edit }));
+    const rows = screen.getAllByTestId("peer-other");
+    expect(within(rows[0]!).getByTestId("edit-request")).toHaveTextContent("Wants to edit");
+    expect(within(rows[1]!).queryByTestId("edit-request")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Allow Ann to edit" }));
+    expect(edit.answerRequest).toHaveBeenCalledExactlyOnceWith("ann", true);
+    await user.click(screen.getByRole("button", { name: "Deny Ann" }));
+    expect(edit.answerRequest).toHaveBeenLastCalledWith("ann", false);
+  });
+
   it("asks before it kicks, tells what it means, and kicks on confirm", async () => {
     const t = together({ state: crowd() });
     const { user } = renderDialog(t);

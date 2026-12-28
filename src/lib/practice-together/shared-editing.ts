@@ -194,7 +194,12 @@ export interface HostLink {
   shareTab(seat: string): void;
   /** Who may edit: the room's, so they outlast this tab's editing (#271). Own ones when left out. */
   grants?: EditGrants;
+  /** Whether a guest's app has a capability (#274). Left out: every guest is taken to have it. */
+  has?(seat: string, cap: string): boolean;
 }
+
+/** After the host says no, a player may ask for edit access again this long later (#274). */
+export const ASK_COOLDOWN_MS = 60_000;
 
 interface Seat {
   name: string;
@@ -223,6 +228,8 @@ export interface HostEditingOptions {
   changed?(): void;
   /** The audio lanes of this tab (null: not ready), shared along with the tab. */
   lanes?(): LaneBridge | null;
+  /** The clock for the wait after a no (milliseconds). */
+  now?: () => number;
 }
 
 export class HostEditing implements RoomEditHooks {
@@ -287,6 +294,7 @@ export class HostEditing implements RoomEditHooks {
     if (on === this.grants.allowAll) return;
     this.grants.allowAll = on;
     for (const id of this.seats.keys()) this.applyRights(id);
+    if (on) for (const id of [...this.grants.asking]) this.settleRequest(id);
     this.options.changed?.();
   }
 
@@ -294,6 +302,53 @@ export class HostEditing implements RoomEditHooks {
   setSeatCanEdit(id: string, on: boolean): void {
     this.grants.set(id, on);
     this.applyRights(id);
+    // A player who asked and may edit now has their answer.
+    if (on) this.settleRequest(id);
+    this.options.changed?.();
+  }
+
+  /** The players who asked for edit access and wait for the host's answer (#274). */
+  requests(): { id: string; name: string }[] {
+    return [...this.grants.asking].flatMap((id) => {
+      const seat = this.seats.get(id);
+      return seat ? [{ id, name: seat.name }] : [];
+    });
+  }
+
+  /**
+   * The host answers a player who asked for edit access. Allow lets them edit; Deny tells them no,
+   * and they may ask again after {@link ASK_COOLDOWN_MS}.
+   */
+  answer(id: string, ok: boolean): void {
+    if (this.ended || !this.grants.asking.has(id)) return;
+    if (ok) return this.setSeatCanEdit(id, true);
+    this.grants.asking.delete(id);
+    this.grants.deniedAt.set(id, this.now());
+    this.link.send(id, { k: "ask-answer", ok: false, retryMs: ASK_COOLDOWN_MS });
+    this.options.changed?.();
+  }
+
+  private now(): number {
+    return (this.options.now ?? Date.now)();
+  }
+
+  /** A pending request is over because the player may edit now: they are told yes. */
+  private settleRequest(id: string) {
+    if (!this.grants.asking.delete(id)) return;
+    this.link.send(id, { k: "ask-answer", ok: true });
+  }
+
+  /** A player asks for edit access (#274). */
+  private onAsk(id: string) {
+    // An app that does not know the answer is not answered (it could not have asked, either).
+    if (this.link.has && !this.link.has(id, "ask-edit")) return;
+    if (this.grants.asking.has(id)) return;
+    if (this.grants.canEdit(id)) return this.link.send(id, { k: "ask-answer", ok: true });
+    const denied = this.grants.deniedAt.get(id);
+    const wait = denied === undefined ? 0 : denied + ASK_COOLDOWN_MS - this.now();
+    if (wait > 0) return this.link.send(id, { k: "ask-answer", ok: false, retryMs: wait });
+    this.grants.deniedAt.delete(id);
+    this.grants.asking.add(id);
     this.options.changed?.();
   }
 
@@ -350,6 +405,8 @@ export class HostEditing implements RoomEditHooks {
   }
 
   left(id: string): void {
+    // A player who is gone no longer waits for an answer.
+    this.grants.asking.delete(id);
     if (!this.seats.delete(id)) return;
     if (this.remote.delete(id)) this.notify();
     this.broadcastPresence({ k: "presence", cur: null, who: id }, id);
@@ -366,6 +423,8 @@ export class HostEditing implements RoomEditHooks {
         return this.onOps(id, seat, body);
       case "resync":
         return this.resyncSeat(id, seat);
+      case "ask":
+        return this.onAsk(id);
       case "presence":
         if (!seat.live || body.cur === null) return this.onPresence(id, seat, null);
         return this.onPresence(id, seat, body.cur);
@@ -618,6 +677,19 @@ export interface GuestEditingOptions {
   lanes?(): LaneBridge | null;
   /** The host's app shares audio lanes (an older one does not). */
   hostLanes?: () => boolean;
+  /** The host's app takes requests for edit access (an older one does not, #274). */
+  hostAsks?: () => boolean;
+  /** The host answered this guest's request for edit access. */
+  answered?(answer: AskAnswer): void;
+  /** The clock for the wait after a no (milliseconds). */
+  now?: () => number;
+}
+
+/** The host's answer to a request for edit access. */
+export interface AskAnswer {
+  ok: boolean;
+  /** After a no: how long until this guest may ask again. */
+  retryMs?: number;
 }
 
 export class GuestEditing {
@@ -637,6 +709,12 @@ export class GuestEditing {
   private readonly remote = new Map<string, RemotePlayer>();
   private readonly listeners = new Set<() => void>();
   private ended = false;
+  /** This guest asked for edit access and waits for the host's answer (#274). */
+  private _asking = false;
+  /** After the host's no: when this guest may ask again (by `now`). */
+  private retryAt = 0;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private _lastAnswer: AskAnswer | null = null;
 
   private readonly editor: ScoreEditor;
   private readonly link: GuestLink;
@@ -668,7 +746,68 @@ export class GuestEditing {
   end(): void {
     this.ended = true;
     clearTimeout(this.presenceTimer);
+    clearTimeout(this.retryTimer);
     this.sync.detach();
+  }
+
+  private now(): number {
+    return (this.options.now ?? Date.now)();
+  }
+
+  /** This guest asked for edit access and waits for the host's answer. */
+  get asking(): boolean {
+    return this._asking;
+  }
+
+  /** The host said no a moment ago: this guest waits before it asks again. */
+  get coolingDown(): boolean {
+    return this.retryAt > this.now();
+  }
+
+  /** The host's last answer to this guest's request (null: none yet). */
+  get lastAnswer(): AskAnswer | null {
+    return this._lastAnswer;
+  }
+
+  /** Whether this guest may ask the host for edit access now. */
+  get canAsk(): boolean {
+    return (
+      !this.ended &&
+      !this._canEdit &&
+      !this._asking &&
+      !this.coolingDown &&
+      (this.options.hostAsks?.() ?? false)
+    );
+  }
+
+  /** Asks the host for edit access (false: not now, or the host's app does not take requests). */
+  ask(): boolean {
+    if (!this.canAsk) return false;
+    this._asking = true;
+    this.link.send({ k: "ask" });
+    this.notify();
+    return true;
+  }
+
+  private onAnswer(body: Extract<EditBody, { k: "ask-answer" }>) {
+    this._asking = false;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+    this.retryAt = 0;
+    if (!body.ok && body.retryMs) {
+      this.retryAt = this.now() + body.retryMs;
+      // The button comes back once the wait is over.
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = undefined;
+        if (!this.ended) this.notify();
+      }, body.retryMs);
+    }
+    this._lastAnswer = {
+      ok: body.ok,
+      ...(body.retryMs !== undefined && { retryMs: body.retryMs }),
+    };
+    this.options.answered?.(this._lastAnswer);
+    this.notify();
   }
 
   /** Whether this guest is up to date and may edit. */
@@ -728,6 +867,8 @@ export class GuestEditing {
     switch (body.k) {
       case "rights": {
         this._canEdit = body.canEdit;
+        // A guest that may edit has nothing to wait for.
+        if (body.canEdit) this._asking = false;
         if (this.awaiting) {
           this.awaiting = false;
           this.link.send({ k: "since", seq: this.options.seq, key: this.options.key });
@@ -776,6 +917,8 @@ export class GuestEditing {
         }
         return;
       }
+      case "ask-answer":
+        return this.onAnswer(body);
       case "live":
         this.lastSeq = body.seq;
         this.resuming = false;
