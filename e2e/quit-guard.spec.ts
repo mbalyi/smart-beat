@@ -1,13 +1,6 @@
 import type { Page } from "@playwright/test";
 
-import {
-  emitMenuAction,
-  expect,
-  expectNoA11yViolations,
-  newSong,
-  openSong,
-  test,
-} from "./fixtures";
+import { expect, expectNoA11yViolations, newSong, openSong, test } from "./fixtures";
 
 /**
  * Quitting with unsaved tabs (#280). The core holds File › Quit, Cmd+Q, the close button and the
