@@ -19,6 +19,13 @@ import { ScoreEditor } from "@/lib/score/editor";
 import { parseScore } from "@/lib/score/score";
 import type { AudioLanesSettings, AudioSource } from "@/lib/tauri";
 import { practiceSong } from "@/test/shared-edit";
+import { EditGrants } from "@/lib/practice-together/host-room";
+
+function allowingEveryone(): EditGrants {
+  const grants = new EditGrants();
+  grants.allowAll = true;
+  return grants;
+}
 
 const SRC: AudioSource = { id: "b".repeat(64), name: "bass.wav", ext: "wav", embedded: true };
 
@@ -78,6 +85,8 @@ function setup(initial: AudioLanesSettings = EMPTY_AUDIO) {
     send: (seat, body) => void (toGuest.get(seat) ?? toGuest.set(seat, []).get(seat))!.push(body),
     setLive: () => {},
     shareTab: (seat) => void reshared.push(seat),
+    // These players edit along (the host let everyone, #271).
+    grants: allowingEveryone(),
   };
   const host = new HostEditing(hostEditor, link, {
     name: "Host",

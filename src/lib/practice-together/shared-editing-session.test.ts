@@ -88,7 +88,10 @@ async function makeHost() {
     send: (seat, body) => room.sendEdit(seat, body),
     setLive: (seat, on) => room.setEditLive(seat, on),
     shareTab: (seat) => void room.shareTabTo(seat),
+    grants: room.grants,
   };
+  // These players edit along (the host let everyone, #271).
+  room.grants.allowAll = true;
   host = new HostEditing(editor, link, { name: "Host", currentKey: () => key(editor) });
   room.setEditHooks(host);
   // The host tells its guests the tab changed (the app does this after each edit).
@@ -211,9 +214,9 @@ describe("shared editing over a real session", () => {
   it("the host's switch stops a guest's edits, and turning it back on lets them in again", async () => {
     const h = await makeHost();
     const g = await joinGuest(h, "ann");
-    h.host.setGuestsCanEdit(false);
+    h.host.setAllowEveryone(false);
     await until(() => !g.edit.editable);
-    h.host.setGuestsCanEdit(true);
+    h.host.setAllowEveryone(true);
     await until(() => g.edit.editable);
   });
 

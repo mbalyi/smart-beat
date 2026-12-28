@@ -19,7 +19,7 @@ import {
   type Presence,
 } from "@/lib/practice-together/protocol";
 import { isAudioOp, type AudioOp, type LaneBridge } from "@/lib/audio-lanes/collab";
-import type { RoomEditHooks } from "@/lib/practice-together/host-room";
+import { EditGrants, type RoomEditHooks } from "@/lib/practice-together/host-room";
 import type { ScoreEditor } from "@/lib/score/editor";
 import { EditSync } from "@/lib/score/ops/collab";
 import { explode } from "@/lib/score/ops/explode";
@@ -192,6 +192,8 @@ export interface HostLink {
   send(seat: string, body: EditBody): void;
   setLive(seat: string, on: boolean): void;
   shareTab(seat: string): void;
+  /** Who may edit: the room's, so they outlast this tab's editing (#271). Own ones when left out. */
+  grants?: EditGrants;
 }
 
 interface Seat {
@@ -230,7 +232,7 @@ export class HostEditing implements RoomEditHooks {
   private log: { seq: number; from: string; ops: EditOp[] }[] = [];
   private readonly snapshots = new Map<number, [string, string][]>();
   private readonly seats = new Map<string, Seat>();
-  private canEditByDefault = true;
+  private readonly grants: EditGrants;
   private presenceTimer: ReturnType<typeof setTimeout> | undefined;
   private lastPresence: Presence | null = null;
   private readonly remote = new Map<string, RemotePlayer>();
@@ -245,6 +247,7 @@ export class HostEditing implements RoomEditHooks {
     this.editor = editor;
     this.link = link;
     this.options = options;
+    this.grants = link.grants ?? new EditGrants();
     this.sync = new EditSync(
       editor,
       {
@@ -271,20 +274,38 @@ export class HostEditing implements RoomEditHooks {
     this.seats.clear();
   }
 
-  /** Whether guests may edit (on unless the host turned it off). */
-  get guestsCanEdit(): boolean {
-    return this.canEditByDefault;
+  /** Whether every player may edit, whatever their own setting ("Allow everyone"). */
+  get allowEveryone(): boolean {
+    return this.grants.allowAll;
   }
 
-  /** The host turns editing for guests on or off. A guest that may not edit follows the host's tab. */
-  setGuestsCanEdit(on: boolean): void {
-    if (on === this.canEditByDefault) return;
-    this.canEditByDefault = on;
-    for (const [id, seat] of this.seats) {
-      seat.canEdit = on;
-      this.link.send(id, { k: "rights", canEdit: on });
-    }
+  /**
+   * The host lets every player edit, or (off) gives each their own setting back. A player that may
+   * not edit follows the host's tab.
+   */
+  setAllowEveryone(on: boolean): void {
+    if (on === this.grants.allowAll) return;
+    this.grants.allowAll = on;
+    for (const id of this.seats.keys()) this.applyRights(id);
     this.options.changed?.();
+  }
+
+  /** The host lets one player edit, or makes them view-only (#271). Applies at once. */
+  setSeatCanEdit(id: string, on: boolean): void {
+    this.grants.set(id, on);
+    this.applyRights(id);
+    this.options.changed?.();
+  }
+
+  /** Tells a seat what it may do now, when that changed. */
+  private applyRights(id: string) {
+    const seat = this.seats.get(id);
+    if (!seat) return;
+    const can = this.grants.canEdit(id);
+    if (seat.canEdit === can) return;
+    seat.canEdit = can;
+    seat.incoming.reset();
+    this.link.send(id, { k: "rights", canEdit: can });
   }
 
   /** The other players' cursors. */
@@ -316,7 +337,8 @@ export class HostEditing implements RoomEditHooks {
     const seat: Seat = {
       name: this.link.seats().find((s) => s.id === id)?.name ?? "A player",
       live: false,
-      canEdit: this.canEditByDefault,
+      // What the host chose for this player before (a reconnect, another tab) still holds.
+      canEdit: this.grants.canEdit(id),
       lanes: this.link.seats().find((s) => s.id === id)?.lanes ?? false,
       laneRefusals: 0,
       incoming: new Reassembler(),
@@ -562,13 +584,17 @@ export class HostEditing implements RoomEditHooks {
     }, PRESENCE_MS);
   }
 
-  /** Guests that edit along: for the dialog. */
-  editors(): { id: string; name: string; live: boolean; canEdit: boolean }[] {
+  /**
+   * Guests that edit along: for the dialog. `canEdit`: may edit now; `granted`: the player's own
+   * setting (what applies again when "Allow everyone" is turned off).
+   */
+  editors(): { id: string; name: string; live: boolean; canEdit: boolean; granted: boolean }[] {
     return [...this.seats].map(([id, seat]) => ({
       id,
       name: seat.name,
       live: seat.live,
       canEdit: seat.canEdit,
+      granted: this.grants.granted(id),
     }));
   }
 }

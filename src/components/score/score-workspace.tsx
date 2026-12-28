@@ -1959,6 +1959,19 @@ export function ScoreWorkspace({
       return true;
     };
   }, [together.isGuest]);
+  // A guest that may not edit is told so, the same way wherever the edit was refused (#271).
+  const readOnlyLive = together.edit.live;
+  const showReadOnlyToast = useCallback(() => {
+    toast.info(
+      readOnlyLive ? "You can view this tab." : "You follow the host's tab, so it is read-only.",
+      {
+        description: readOnlyLive
+          ? "The host decides who can edit it."
+          : "Leave the Practice together session to edit your own copy.",
+        id: "together-readonly",
+      },
+    );
+  }, [readOnlyLive]);
   // A guest that may not edit follows the host's tab, so it is not edited here (the host's edits come over).
   const [wasReadOnly, setWasReadOnly] = useState(false);
   if (!!together.readOnly !== wasReadOnly) {
@@ -1972,17 +1985,7 @@ export function ScoreWorkspace({
         return true;
       }
       if (!together.readOnly) return false;
-      toast.info(
-        together.edit.live
-          ? "The host turned editing off for guests."
-          : "You follow the host's tab, so it is read-only.",
-        {
-          description: together.edit.live
-            ? "You can edit again when the host turns it on."
-            : "Leave the Practice together session to edit your own copy.",
-          id: "together-readonly",
-        },
-      );
+      showReadOnlyToast();
       return true;
     };
     // Every change of the music goes through the editor: a guest's copy refuses all of them.
@@ -1993,7 +1996,7 @@ export function ScoreWorkspace({
       editor.blocked = null;
       editor.notice = null;
     };
-  }, [together.readOnly, together.edit.live, editor, blank]);
+  }, [together.readOnly, showReadOnlyToast, editor, blank]);
   // A session plays with the SoundFonts, and nobody moves the cursor with a click while its song
   // plays (the two computers would be at different places).
   useEffect(() => {
@@ -2084,12 +2087,7 @@ export function ScoreWorkspace({
       attach: laneLink.attach,
       blocked: () => {
         if (!together.readOnly) return false;
-        toast.info(
-          together.edit.live
-            ? "The host turned editing off for guests."
-            : "You follow the host's tab, so it is read-only.",
-          { id: "together-readonly" },
-        );
+        showReadOnlyToast();
         return true;
       },
       waiting: together.sources.state.waiting,
@@ -2099,7 +2097,7 @@ export function ScoreWorkspace({
           [],
         ),
     }),
-    [laneLink, together.readOnly, together.edit.live, together.sources],
+    [laneLink, together.readOnly, showReadOnlyToast, together.sources],
   );
   const lanes = useAudioLanes({
     mix,
@@ -2174,12 +2172,7 @@ export function ScoreWorkspace({
     onOpenScore: (opened, name) => onOpenScore?.(opened, name),
     blocked: () => {
       if (!together.readOnly) return false;
-      toast.info(
-        together.edit.live
-          ? "The host turned editing off for guests."
-          : "You follow the host's tab, so it is read-only.",
-        { id: "together-readonly" },
-      );
+      showReadOnlyToast();
       return true;
     },
   });

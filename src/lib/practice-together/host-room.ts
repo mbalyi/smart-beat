@@ -171,6 +171,43 @@ export interface RoomEditHooks {
   left(seat: string): void;
 }
 
+/**
+ * Who may edit the tab (#271). The host decides per player; a player who joins is view-only
+ * unless the host chose otherwise. The grants belong to the room, not to the editing of one tab:
+ * they survive a move to another tab and a dropped connection. "Allow everyone" lets every player
+ * edit while it is on; turned off, each player has their own setting again.
+ */
+export class EditGrants {
+  private readonly own = new Map<string, boolean>();
+  /** Every player may edit, whatever their own setting. */
+  allowAll = false;
+  /** What a player the host has not set yet may do. */
+  readonly byDefault: boolean;
+
+  constructor(byDefault = false) {
+    this.byDefault = byDefault;
+  }
+
+  /** The player's own setting, as the host chose it (or the default). */
+  granted(id: string): boolean {
+    return this.own.get(id) ?? this.byDefault;
+  }
+
+  /** Whether the player may edit now. */
+  canEdit(id: string): boolean {
+    return this.allowAll || this.granted(id);
+  }
+
+  set(id: string, on: boolean): void {
+    this.own.set(id, on);
+  }
+
+  /** Forgets the player's setting (kicked or banned): back to the default when it comes back. */
+  drop(id: string): void {
+    this.own.delete(id);
+  }
+}
+
 export interface HostRoomOptions {
   acceptor: GuestAcceptor;
   name: string;
@@ -220,6 +257,8 @@ export class HostRoom {
   private ended = false;
   private state: SessionState;
   private editHooks: RoomEditHooks | null = null;
+  /** Who may edit (kept here so it survives `rebind`, a new tab and a reconnect, #271). */
+  readonly grants = new EditGrants();
   private sourceHooks: RoomSourceHooks | null = null;
 
   constructor(options: HostRoomOptions) {
@@ -368,6 +407,8 @@ export class HostRoom {
 
   /** The host removes a guest. It is told, and it may come back with the code. */
   kick(id: string) {
+    // A kicked player who comes back is view-only again.
+    this.grants.drop(id);
     this.seats.get(id)?.session.dismiss("kicked");
   }
 
@@ -378,6 +419,7 @@ export class HostRoom {
   ban(id: string) {
     const seat = this.seats.get(id);
     if (!seat) return;
+    this.grants.drop(id);
     this.banned.add(id);
     if (seat.address) this.bannedAddresses.add(seat.address);
     seat.block = { guest: id, ...(seat.address && { address: seat.address }) };

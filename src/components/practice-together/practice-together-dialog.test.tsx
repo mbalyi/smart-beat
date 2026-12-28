@@ -669,6 +669,46 @@ describe("PracticeTogetherDialog: several players", () => {
     expect(screen.getByText(/all of you start together/)).toBeInTheDocument();
   });
 
+  const editing = (allowEveryone = false) => ({
+    ...NO_SHARED_EDITING,
+    live: true,
+    allowEveryone,
+    setAllowEveryone: vi.fn(),
+    setSeatCanEdit: vi.fn(),
+    guests: [
+      { id: "ann", name: "Ann", live: true, canEdit: false, granted: false },
+      { id: "bob", name: "Bob", live: true, canEdit: true, granted: true },
+    ],
+  });
+
+  it("shows View or Edit for each player, and sets one player's access (#271)", async () => {
+    const edit = editing();
+    const { user } = renderDialog(together({ state: crowd(), edit }));
+    expect(screen.getByRole("radio", { name: "Ann can view" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    expect(screen.getByRole("radio", { name: "Bob can edit" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    // Cy's app does not edit along: no control.
+    expect(screen.queryByRole("group", { name: "Edit access for Cy" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "Ann can edit" }));
+    expect(edit.setSeatCanEdit).toHaveBeenCalledExactlyOnceWith("ann", true);
+    const everyone = screen.getByRole("switch", { name: "Allow everyone to edit" });
+    expect(everyone).not.toBeChecked();
+    await user.click(everyone);
+    expect(edit.setAllowEveryone).toHaveBeenCalledExactlyOnceWith(true);
+  });
+
+  it("shows every player as Edit, locked, while Allow everyone is on (#271)", () => {
+    renderDialog(together({ state: crowd(), edit: editing(true) }));
+    const ann = screen.getByRole("radio", { name: "Ann can edit" });
+    expect(ann).toHaveAttribute("aria-checked", "true");
+    expect(ann).toBeDisabled();
+  });
+
   it("asks before it kicks, tells what it means, and kicks on confirm", async () => {
     const t = together({ state: crowd() });
     const { user } = renderDialog(t);

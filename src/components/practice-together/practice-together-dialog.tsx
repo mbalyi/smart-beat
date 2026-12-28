@@ -2,8 +2,10 @@ import {
   BanIcon,
   CheckIcon,
   CopyIcon,
+  EyeIcon,
   GlobeIcon,
   LogOutIcon,
+  PencilIcon,
   PlusIcon,
   RefreshCwIcon,
   RotateCcwIcon,
@@ -795,6 +797,7 @@ function PlayStep({ together, onClose }: { together: PracticeTogether; onClose: 
                   <GuestRow
                     key={peer.id}
                     peer={peer}
+                    access={editAccess(together, peer.id)}
                     onKick={() => setConfirm({ peer, how: "kick" })}
                     onBan={() => setConfirm({ peer, how: "ban" })}
                   />
@@ -867,21 +870,21 @@ function PlayStep({ together, onClose }: { together: PracticeTogether; onClose: 
               </div>
             )}
             {isHost && together.edit.live && (
-              <div className="flex items-start justify-between gap-4" data-testid="guests-can-edit">
+              <div className="flex items-start justify-between gap-4" data-testid="allow-everyone">
                 <div className="flex flex-col gap-0.5">
                   <label htmlFor={editId} className="text-sm font-semibold">
-                    Guests can edit the tab
+                    Allow everyone to edit
                   </label>
                   <p id={`${editId}-hint`} className="text-sm text-muted-foreground">
-                    Everyone edits at the same time and sees where the others are. Turn it off and
-                    guests follow your tab.
+                    Players join view-only: set View or Edit for each of them above, or turn this on
+                    to let everyone edit. Turned off, each player has their own setting again.
                   </p>
                 </div>
                 <Switch
                   id={editId}
                   aria-describedby={`${editId}-hint`}
-                  checked={together.edit.guestsCanEdit}
-                  onCheckedChange={together.edit.setGuestsCanEdit}
+                  checked={together.edit.allowEveryone}
+                  onCheckedChange={together.edit.setAllowEveryone}
                 />
               </div>
             )}
@@ -890,7 +893,7 @@ function PlayStep({ together, onClose }: { together: PracticeTogether; onClose: 
                 {together.edit.editable
                   ? "You can edit the tab along with the host. Your undo only takes back your own edits."
                   : together.edit.live
-                    ? "The host turned editing off: you follow the host's tab."
+                    ? "You can view the tab. The host decides who can edit it."
                     : "You follow the host's tab."}
               </p>
             )}
@@ -949,13 +952,63 @@ const PHASE_TEXT: Partial<Record<PeerInfo["phase"], string>> = {
   reconnecting: "Connection lost: can rejoin",
 };
 
-/** One guest of the host: who, how well in sync, and the buttons to remove it. */
+/** What the host can do about one guest's editing: null when that guest does not edit along. */
+interface EditAccess {
+  canEdit: boolean;
+  /** "Allow everyone" is on: the player's own setting does not apply now. */
+  everyone: boolean;
+  set(on: boolean): void;
+}
+
+function editAccess(together: PracticeTogether, id: string): EditAccess | null {
+  const edit = together.edit;
+  const guest = edit.live ? edit.guests.find((g) => g.id === id) : undefined;
+  if (!guest) return null;
+  return {
+    canEdit: edit.allowEveryone || guest.granted,
+    everyone: edit.allowEveryone,
+    set: (on) => edit.setSeatCanEdit(id, on),
+  };
+}
+
+/** View or Edit for one guest (#271). */
+function AccessToggle({ name, access }: { name: string; access: EditAccess }) {
+  // While "Allow everyone" is on, every player edits: the control shows that and is locked (the
+  // switch's own hint says why).
+  return (
+    <ToggleGroup
+      type="single"
+      variant="outline"
+      size="sm"
+      spacing={0}
+      role="group"
+      aria-label={`Edit access for ${name}`}
+      value={access.canEdit ? "edit" : "view"}
+      disabled={access.everyone}
+      onValueChange={(value) => value && access.set(value === "edit")}
+      data-testid="edit-access"
+    >
+      <ToggleGroupItem value="view" aria-label={`${name} can view`}>
+        <EyeIcon aria-hidden="true" />
+        View
+      </ToggleGroupItem>
+      <ToggleGroupItem value="edit" aria-label={`${name} can edit`}>
+        <PencilIcon aria-hidden="true" />
+        Edit
+      </ToggleGroupItem>
+    </ToggleGroup>
+  );
+}
+
+/** One guest of the host: who, how well in sync, View or Edit, and the buttons to remove it. */
 function GuestRow({
   peer,
+  access,
   onKick,
   onBan,
 }: {
   peer: PeerInfo;
+  access: EditAccess | null;
   onKick: () => void;
   onBan: () => void;
 }) {
@@ -982,6 +1035,7 @@ function GuestRow({
             {PHASE_TEXT[peer.phase] ?? "Matching the clocks…"}
           </span>
         )}
+        {access && <AccessToggle name={peer.name} access={access} />}
         <Tip label={`Kick ${peer.name}`}>
           <Button
             type="button"

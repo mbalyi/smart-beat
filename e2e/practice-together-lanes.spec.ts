@@ -87,6 +87,11 @@ async function hostWithLanesGuest(app: Page): Promise<{ dialog: Locator }> {
   await expect.poll(async () => (await edits(app)).some((e) => e.k === "rights")).toBe(true);
   await guestSays(app, { k: "since", seq: -1, key: score.key });
   await expect.poll(async () => (await edits(app)).some((e) => e.k === "live")).toBe(true);
+  // Players join view-only (#271): the host lets Ann edit.
+  await dialog.getByRole("radio", { name: "Ann can edit" }).click();
+  await expect
+    .poll(async () => (await edits(app)).filter((e) => e.k === "rights").at(-1))
+    .toMatchObject({ canEdit: true });
   return { dialog };
 }
 

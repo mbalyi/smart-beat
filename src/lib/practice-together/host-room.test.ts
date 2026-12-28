@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  EditGrants,
   FLUSH_MS,
   HELLO_TIMEOUT_MS,
   HostRoom,
@@ -546,6 +547,20 @@ describe("kicking and banning", () => {
     expect(again.guest.session.snapshot.problem?.kind).toBe("banned");
   });
 
+  it("a kicked or banned player loses their edit access; the others keep theirs (#271)", async () => {
+    const host = makeHost();
+    await join(host, "Ann");
+    await join(host, "Bob");
+    const [ann, bob] = host.room.snapshot.peers!.map((p) => p.id) as [string, string];
+    host.room.grants.set(ann, true);
+    host.room.grants.set(bob, true);
+    host.room.kick(ann);
+    expect(host.room.grants.canEdit(ann)).toBe(false);
+    expect(host.room.grants.canEdit(bob)).toBe(true);
+    host.room.ban(bob);
+    expect(host.room.grants.canEdit(bob)).toBe(false);
+  });
+
   it("ignores a kick or a ban of someone who is not there", async () => {
     const host = makeHost();
     await join(host, "Ann");
@@ -669,5 +684,29 @@ describe("while the host plays (#258)", () => {
     expect(await run(host)).toBe("started");
     const command = sent.indexOf("cmd");
     expect(sent.slice(0, command).filter((t) => t === "ping")).toHaveLength(REFRESH_PINGS);
+  });
+});
+
+describe("edit grants (#271)", () => {
+  it("are view-only by default, per player, and Allow everyone overrides without forgetting", () => {
+    const grants = new EditGrants();
+    expect(grants.canEdit("a")).toBe(false);
+    grants.set("a", true);
+    expect(grants.canEdit("a")).toBe(true);
+    expect(grants.canEdit("b")).toBe(false);
+    grants.allowAll = true;
+    expect(grants.canEdit("b")).toBe(true);
+    expect(grants.granted("b")).toBe(false);
+    grants.allowAll = false;
+    expect([grants.canEdit("a"), grants.canEdit("b")]).toEqual([true, false]);
+    grants.drop("a");
+    expect(grants.canEdit("a")).toBe(false);
+  });
+
+  it("can let every player edit by default, and one can still be set to View", () => {
+    const grants = new EditGrants(true);
+    expect(grants.canEdit("a")).toBe(true);
+    grants.set("a", false);
+    expect(grants.canEdit("a")).toBe(false);
   });
 });

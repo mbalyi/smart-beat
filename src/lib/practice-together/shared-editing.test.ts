@@ -15,6 +15,13 @@ import { ScoreEditor } from "@/lib/score/editor";
 import { subtree } from "@/lib/score/ops/ids";
 import { parseScore } from "@/lib/score/score";
 import { practiceSong } from "@/test/shared-edit";
+import { EditGrants } from "@/lib/practice-together/host-room";
+
+function allowingEveryone(): EditGrants {
+  const grants = new EditGrants();
+  grants.allowAll = true;
+  return grants;
+}
 
 /** The id of every part of the tab, in order: two players with the same ids can address the same parts. */
 const dumpOf = (editor: ScoreEditor, ids: HostEditing["sync"]["ids"]) =>
@@ -24,7 +31,7 @@ const dumpOf = (editor: ScoreEditor, ids: HostEditing["sync"]["ids"]) =>
   ]);
 
 /** A host and its guests, linked in memory; nothing arrives until `settle`. */
-function setup() {
+function setup(grants: EditGrants = allowingEveryone()) {
   const hostEditor = new ScoreEditor(practiceSong());
   const guests = new Map<string, { editor: ScoreEditor; edit: GuestEditing }>();
   const toGuest = new Map<string, EditBody[]>();
@@ -37,6 +44,8 @@ function setup() {
     send: (seat, body) => void (toGuest.get(seat) ?? toGuest.set(seat, []).get(seat))!.push(body),
     setLive: (seat, on) => void lives.set(seat, on),
     shareTab: (seat) => void reshared.push(seat),
+    // These players edit along unless the test says otherwise (the host let everyone, #271).
+    grants,
   };
   const host = new HostEditing(hostEditor, link, { name: "Host", currentKey: async () => key });
 
@@ -79,6 +88,7 @@ function setup() {
     /** What the guests said that the host has not heard yet. */
     takeUpstream: () => toHost.splice(0),
     host,
+    link,
     hostEditor,
     guests,
     join,
@@ -174,20 +184,80 @@ describe("shared editing: joining", () => {
 });
 
 describe("shared editing: rights", () => {
+  it("a player joins view-only, and the host lets one player edit without the others (#271)", async () => {
+    const t = setup(new EditGrants());
+    const a = t.join("a");
+    const b = t.join("b");
+    await t.settle();
+    expect(a.edit.live).toBe(true);
+    expect(a.edit.editable).toBe(false);
+    expect(b.edit.editable).toBe(false);
+    t.host.setSeatCanEdit("a", true);
+    await t.settle();
+    expect(a.edit.editable).toBe(true);
+    expect(b.edit.editable).toBe(false);
+    expect(t.host.editors().map((e) => [e.id, e.canEdit, e.granted])).toEqual([
+      ["a", true, true],
+      ["b", false, false],
+    ]);
+    a.editor.setFret(9);
+    await t.settle();
+    await sameTab(t.hostEditor, a.editor);
+    // Revoked: the next edit is refused at once.
+    t.host.setSeatCanEdit("a", false);
+    await t.settle();
+    expect(a.edit.editable).toBe(false);
+  });
+
+  it("a player's setting survives a reconnect and a move to another tab (#271)", async () => {
+    const grants = new EditGrants();
+    const t = setup(grants);
+    const g = t.join("g1");
+    await t.settle();
+    t.host.setSeatCanEdit("g1", true);
+    await t.settle();
+    // The guest comes back: the host says hello again with the same rights.
+    t.host.welcomed("g1");
+    await t.settle();
+    expect(g.edit.canEdit).toBe(true);
+    // The session moves to another tab: a new host editing with the room's grants.
+    t.host.end();
+    const other = new HostEditing(new ScoreEditor(practiceSong()), t.link, {
+      currentKey: async () => "key",
+    });
+    expect(other.editors()[0]).toMatchObject({ id: "g1", canEdit: true });
+    other.end();
+  });
+
+  it("Allow everyone lets every player edit, and off gives each their own setting back (#271)", async () => {
+    const t = setup(new EditGrants());
+    const a = t.join("a");
+    const b = t.join("b");
+    await t.settle();
+    t.host.setSeatCanEdit("a", true);
+    t.host.setAllowEveryone(true);
+    await t.settle();
+    expect(a.edit.editable && b.edit.editable).toBe(true);
+    t.host.setAllowEveryone(false);
+    await t.settle();
+    expect(a.edit.editable).toBe(true);
+    expect(b.edit.editable).toBe(false);
+  });
+
   it("turning editing off makes a guest read-only and its edits are not applied", async () => {
     const t = setup();
     const g = t.join("g1");
     await t.settle();
-    t.host.setGuestsCanEdit(false);
+    t.host.setAllowEveryone(false);
     await t.settle();
     expect(g.edit.editable).toBe(false);
-    expect(t.host.guestsCanEdit).toBe(false);
+    expect(t.host.allowEveryone).toBe(false);
     // A modified guest that sends an edit anyway:
     g.edit.sync.attach();
     g.editor.setFret(11);
     await t.settle();
     expect(dumpOf(g.editor, g.edit.sync.ids)).not.toBe(dumpOf(t.hostEditor, t.host.sync.ids));
-    t.host.setGuestsCanEdit(true);
+    t.host.setAllowEveryone(true);
     await t.settle();
     expect(g.edit.editable).toBe(true);
   });
@@ -507,7 +577,7 @@ describe("shared editing: what the host does not trust", () => {
     const before = (await scoreFingerprint(t.hostEditor.score)).key;
     // The guest edits; before that reaches the host, the host turns editing off.
     g.editor.setFret(11);
-    t.host.setGuestsCanEdit(false);
+    t.host.setAllowEveryone(false);
     t.reshared.length = 0;
     await t.settle();
     expect((await scoreFingerprint(t.hostEditor.score)).key).toBe(before);
@@ -563,10 +633,10 @@ describe("shared editing: the order of the host's edits", () => {
     const t = setup();
     const g = t.join("g1");
     await t.settle();
-    t.host.setGuestsCanEdit(false);
+    t.host.setAllowEveryone(false);
     await t.settle();
-    t.host.setGuestsCanEdit(false);
-    t.host.setGuestsCanEdit(true);
+    t.host.setAllowEveryone(false);
+    t.host.setAllowEveryone(true);
     const upstream = t.takeUpstream();
     expect(upstream.some((item) => item.body.k === "since")).toBe(false);
     await t.settle();
