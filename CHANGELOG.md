@@ -14,7 +14,11 @@ Release notes for every version. The release workflow publishes the section that
 
 - **Record on an audio lane.** Every audio lane has a record icon next to mute and solo. Press it to arm the lane: you hear your input through that lane's own effects (amp, pedals, plugins) while the song plays, and the bar at the bottom shows the input, its delay and a **Hear myself** switch (off at first for the computer's own microphone or the system default input, with a headphones warning when you turn it on). Press the icon again to record a take straight onto the lane with the last choices of Record audio, and once more to keep it. The lane's own clips stay quiet under the take, the other lanes follow mute and solo, **Space** keeps the take and **Escape** throws it away. One undo takes a kept take away again. Your own Monitor track comes back when you let go of the lane.
 
+- **Favourites.** Star a tab or a separated song with the star on its card on the start page, in an open tab's toolbar, on the stem page, or with **File › Add to Favourites**. Starred songs stay in a new **Favourites** section above Recent songs for good (they are never pushed out), and a separated song you star is never cleared from the stem cache. A favourite whose file is gone can be removed from the list.
+
 ### Changed
+
+- **Recent songs are in the order you used them.** Tabs and separated songs now share one list, the one you last opened, saved or switched to first, and the oldest drop off after ten. A new tab joins the list on its first save, Save As adds the new file, and File › Open Recent uses the same order. Your existing list is kept.
 
 - **Crash reports are now on by default.** When Smart Beat fails with an unexpected error or crashes, it sends one small report so the problem can be fixed: the kind of error, the program's own stack trace, the app version and your operating system family. Never your songs, file names, folders, user name, IP address, messages or addresses, and never a screen recording, replay or screenshot. Switch it off any time in Help › Settings › Send crash reports; your choice is kept for every later version, and if you had already switched it off, it stays off. Details in `docs/crash-reports.md`.
 

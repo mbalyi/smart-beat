@@ -659,6 +659,103 @@ fn recent_files_round_trip_over_ipc() {
     assert_eq!(invoke(&window, "load_recent_files").unwrap(), json!([]));
 }
 
+/// The recent songs come with the time each was last used (#275), newest first.
+#[test]
+fn recent_entries_have_times_over_ipc() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = app_with_recent_dir(dir.path());
+    let window = main_window(&app);
+
+    assert_eq!(invoke(&window, "load_recent_entries").unwrap(), json!([]));
+    invoke_with(&window, "add_recent_file", json!({ "path": "/a.gp5" })).unwrap();
+    invoke_with(&window, "add_recent_file", json!({ "path": "/b.gp5" })).unwrap();
+    let entries = invoke(&window, "load_recent_entries").unwrap();
+    let list = entries.as_array().unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0]["path"], "/b.gp5");
+    assert_eq!(list[1]["path"], "/a.gp5");
+    assert!(list[0]["openedAt"].as_u64().unwrap() >= list[1]["openedAt"].as_u64().unwrap());
+    // The plain list (the native menu, older callers) keeps the same order.
+    assert_eq!(
+        paths(&invoke(&window, "load_recent_files").unwrap()),
+        ["/b.gp5", "/a.gp5"]
+    );
+}
+
+/// An app whose favourites and stem library live in `dir`.
+fn app_with_favourites_dir(dir: &Path) -> App<MockRuntime> {
+    smart_beat_lib::setup(
+        mock_builder()
+            .manage(smart_beat_lib::favourites::FavouritesStore::new(dir))
+            .manage(smart_beat_lib::stems::StemStore::new(dir.join("stems"))),
+    )
+    .build(mock_context(noop_assets()))
+    .expect("failed to build app")
+}
+
+#[test]
+fn favourites_round_trip_over_ipc_and_are_announced() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = app_with_favourites_dir(dir.path());
+    let window = main_window(&app);
+    let (tx, rx) = mpsc::channel();
+    app.listen_any(
+        smart_beat_lib::favourites::FAVOURITES_CHANGED_EVENT,
+        move |event| {
+            tx.send(event.payload().to_string()).unwrap();
+        },
+    );
+
+    assert_eq!(invoke(&window, "load_favourites").unwrap(), json!([]));
+    let tab = json!({ "kind": "tab", "path": "/a.gp5" });
+    let stem = json!({ "kind": "stem", "id": "0123456789abcdef" });
+    invoke_with(&window, "set_favourite", json!({ "item": tab, "on": true })).unwrap();
+    let list = invoke_with(
+        &window,
+        "set_favourite",
+        json!({ "item": stem, "on": true }),
+    )
+    .unwrap()
+    .deserialize::<Value>()
+    .unwrap();
+    assert_eq!(list, json!([stem, tab]));
+    let announced = rx.recv_timeout(Duration::from_secs(1)).expect("no event");
+    assert_eq!(
+        serde_json::from_str::<Value>(&announced).unwrap(),
+        json!([tab])
+    );
+    let announced = rx.recv_timeout(Duration::from_secs(1)).expect("no event");
+    assert_eq!(serde_json::from_str::<Value>(&announced).unwrap(), list);
+    assert_eq!(invoke(&window, "load_favourites").unwrap(), list);
+
+    invoke_with(
+        &window,
+        "set_favourite",
+        json!({ "item": tab, "on": false }),
+    )
+    .unwrap();
+    assert_eq!(invoke(&window, "load_favourites").unwrap(), json!([stem]));
+
+    let error = invoke_with(
+        &window,
+        "set_favourite",
+        json!({ "item": { "kind": "tab", "path": "" }, "on": true }),
+    )
+    .unwrap_err();
+    assert_eq!(error["kind"], "not-found");
+}
+
+/// File › Add to Favourites is a UI action: it reaches the webview as `toggle-favourite`.
+#[test]
+fn the_favourite_menu_item_reaches_the_webview() {
+    assert_eq!(MenuAction::ToggleFavourite.id(), "file.toggle-favourite");
+    assert!(!MenuAction::ToggleFavourite.is_native());
+    assert_eq!(
+        serde_json::to_string(&MenuAction::ToggleFavourite).unwrap(),
+        "\"toggle-favourite\""
+    );
+}
+
 #[test]
 fn an_empty_recent_path_is_rejected() {
     let dir = tempfile::tempdir().unwrap();

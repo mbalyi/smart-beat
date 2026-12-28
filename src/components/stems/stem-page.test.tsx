@@ -590,3 +590,27 @@ describe("Stem page: opening stems", () => {
     expect(screen.queryByRole("button", { name: "Open stems" })).not.toBeInTheDocument();
   });
 });
+
+describe("Stem page: the star (#279)", () => {
+  it("stars the song by its library id, and File › Add to Favourites follows", async () => {
+    mockTauri();
+    const { user } = renderPage({ headerSlot: null });
+    const star = screen.getByRole("button", { name: `Add ${STEM_SONG.name} to Favourites` });
+    expect(star).toHaveAttribute("aria-pressed", "false");
+    await vi.waitFor(() => expect(backend.menuState?.favourite).toBe(false));
+    await user.click(star);
+    expect(backend.favourites).toEqual([{ kind: "stem", id: STEM_SONG.id }]);
+    expect(
+      screen.getByRole("button", { name: `Remove ${STEM_SONG.name} from Favourites` }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await vi.waitFor(() => expect(backend.menuState?.favourite).toBe(true));
+    // No song is open: the song items stay off.
+    expect(backend.menuState?.songOpen).toBe(false);
+  });
+
+  it("has no accessibility violations with the star", async () => {
+    mockTauri();
+    renderPage({});
+    await expectNoA11yViolations();
+  });
+});

@@ -11,6 +11,7 @@ pub mod crash_scrub;
 #[cfg(test)]
 mod dotenv;
 pub mod error;
+pub mod favourites;
 pub mod features;
 pub mod hotspot;
 pub mod lane_transcription;
@@ -92,6 +93,7 @@ pub fn setup<R: Runtime>(builder: Builder<R>) -> Builder<R> {
                 app.manage(transcription::Running::default());
             }
             recent::ensure_store(app.handle())?;
+            favourites::ensure_store(app.handle())?;
             if app.try_state::<cloud_commands::CloudState>().is_none() {
                 app.manage(cloud_commands::CloudState::new(
                     app.path().app_data_dir()?.join("pending"),
@@ -218,6 +220,9 @@ pub fn setup<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             commands::read_project_settings,
             commands::write_project_settings,
             commands::load_recent_files,
+            commands::load_recent_entries,
+            commands::load_favourites,
+            commands::set_favourite,
             commands::add_recent_file,
             commands::remove_recent_file,
             commands::clear_recent_files,

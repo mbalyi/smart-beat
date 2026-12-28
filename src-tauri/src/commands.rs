@@ -13,13 +13,14 @@ use crate::cloud_folder::{
 };
 use crate::crash_reports::{CrashReportSettings, CrashReports};
 use crate::error::{CommandError, ErrorKind};
+use crate::favourites::{self, Favourite, FavouritesStore};
 use crate::m4a;
 use crate::menu::{self, Shortcut};
 use crate::menu_state::{self, MenuState, MenuStateStore};
 use crate::mixer::{FileKey, MixerSettings, MixerStore};
 use crate::pdf;
 use crate::project;
-use crate::recent::RecentStore;
+use crate::recent::{RecentEntry, RecentStore};
 use crate::score_file;
 use crate::score_write;
 use crate::telemetry::{Event, Telemetry, UsageSettings};
@@ -271,6 +272,36 @@ pub fn write_project_settings(
 #[tauri::command(async)]
 pub fn load_recent_files(store: State<'_, RecentStore>) -> Vec<String> {
     store.load()
+}
+
+/// The recently opened songs with the time each was last used, most recent first (at most 10).
+#[tauri::command(async)]
+pub fn load_recent_entries(store: State<'_, RecentStore>) -> Vec<RecentEntry> {
+    store.load_entries()
+}
+
+/// The starred songs (#279), the most recently starred first.
+#[tauri::command(async)]
+pub fn load_favourites(store: State<'_, FavouritesStore>) -> Vec<Favourite> {
+    store.load()
+}
+
+/// Stars or unstars a song and tells every window ([`favourites::FAVOURITES_CHANGED_EVENT`]).
+/// A starred separated song is pinned in the stem library while it is starred.
+#[tauri::command(async)]
+pub fn set_favourite<R: Runtime>(
+    app: AppHandle<R>,
+    store: State<'_, FavouritesStore>,
+    item: Favourite,
+    on: bool,
+) -> Result<Vec<Favourite>, CommandError> {
+    use tauri::Manager;
+    let stems = app.try_state::<crate::stems::StemStore>();
+    let list = store.set(&item, on, stems.as_deref())?;
+    if let Err(error) = app.emit(favourites::FAVOURITES_CHANGED_EVENT, &list) {
+        eprintln!("could not announce the favourites: {error}");
+    }
+    Ok(list)
 }
 
 /// Remembers `path` as the most recently opened song and updates File › Open Recent.

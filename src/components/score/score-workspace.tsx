@@ -121,6 +121,7 @@ import { useFileActions } from "@/hooks/use-file-actions";
 import { useM4aSupport, usePdfSupport } from "@/hooks/use-m4a-support";
 import { useMenuActions } from "@/hooks/use-menu-actions";
 import { NO_NOTE_EFFECTS, useMenuState } from "@/hooks/use-menu-state";
+import { tabFavourite, useFavourites } from "@/hooks/use-favourites";
 import type { SavedAs, ScoreDocument } from "@/hooks/use-score-document";
 import { useRestoreEditFocus } from "@/hooks/use-restore-edit-focus";
 import { useScoreEditor } from "@/hooks/use-score-editor";
@@ -3605,6 +3606,9 @@ export function ScoreWorkspace({
     }
   });
 
+  // File › Add to Favourites (#279): a saved song only.
+  const favourites = useFavourites();
+  const starred = song.path ? favourites.has(tabFavourite(song.path)) : null;
   useMenuState(
     {
       songOpen: true,
@@ -3623,6 +3627,7 @@ export function ScoreWorkspace({
       repeatEnd: (score.masterBars[cursorBar]?.repeatCount ?? 0) > 0,
       hasNote: effects.note !== null,
       noteEffects: noteEffectFlags(effects),
+      favourite: starred,
     },
     active,
   );
@@ -3741,6 +3746,7 @@ export function ScoreWorkspace({
           onZoomChange={changeZoom}
           onOpen={onOpen}
           actions={fileActionsMenu}
+          favourite={song.path ? { path: song.path, name: summary.title || song.name } : undefined}
           record={recordButton}
           editing={editing}
           onToggleEditing={toggleEditing}

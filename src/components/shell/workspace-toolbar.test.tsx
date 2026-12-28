@@ -5,6 +5,7 @@ import { WorkspaceToolbar } from "@/components/shell/workspace-toolbar";
 import { parseScore } from "@/lib/score/score";
 import { renderWithProviders } from "@/test/render";
 import { fixtureBytes } from "@/test/score";
+import { backend, mockTauri } from "@/test/tauri";
 
 const { summary } = parseScore(fixtureBytes("practice-song.gp"));
 
@@ -112,5 +113,28 @@ describe("WorkspaceToolbar: the layout choice", () => {
     // The reason shows on hover, even though a disabled control gets no pointer events itself.
     await locked.user.hover(page.parentElement!);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(reason);
+  });
+});
+
+describe("WorkspaceToolbar: the star (#279)", () => {
+  it("has no star for a song that is not saved", () => {
+    renderToolbar();
+    expect(screen.queryByTestId("favourite-button")).not.toBeInTheDocument();
+  });
+
+  it("stars and unstars the saved song, with its name and pressed state", async () => {
+    mockTauri();
+    const { user } = renderToolbar({ favourite: { path: "/Songs/riff.gp5", name: "Riff" } });
+    const star = screen.getByRole("button", { name: "Add Riff to Favourites" });
+    expect(star).toHaveAttribute("aria-pressed", "false");
+    await user.click(star);
+    expect(backend.favourites).toEqual([{ kind: "tab", path: "/Songs/riff.gp5" }]);
+    const on = screen.getByRole("button", { name: "Remove Riff from Favourites" });
+    expect(on).toHaveAttribute("aria-pressed", "true");
+    // The keyboard works too.
+    on.focus();
+    await user.keyboard("{Enter}");
+    expect(backend.favourites).toEqual([]);
+    expect(screen.getByRole("button", { name: "Add Riff to Favourites" })).toBeInTheDocument();
   });
 });

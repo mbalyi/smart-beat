@@ -456,9 +456,9 @@ describe("App", () => {
 
     const dialog = await screen.findByRole("dialog", { name: "Update available" });
     expect(within(dialog).getByText("0.2.0")).toBeInTheDocument();
-    expect(within(dialog).getByRole("region", { name: "Release notes" })).toHaveTextContent(
-      "- Update dialog.",
-    );
+    // The notes render as Markdown (#282): the "- " item becomes a list item.
+    const notes = within(dialog).getByRole("region", { name: "Release notes" });
+    expect(within(notes).getByRole("listitem")).toHaveTextContent("Update dialog.");
     expect(calls.some((c) => c.cmd === "plugin:updater|download_and_install")).toBe(false);
 
     await user.click(within(dialog).getByRole("button", { name: "Download & Install" }));
@@ -1109,6 +1109,21 @@ describe("App: recent songs and saving", () => {
     return utils;
   }
 
+  it("stars the shown saved song from File › Add to Favourites (#279)", async () => {
+    await renderWithRecent();
+    await act(async () =>
+      screen.getAllByRole("button", { name: /^practice-song\.gp/ })[0]!.click(),
+    );
+    await screen.findByRole("heading", { name: "Practice Song" }, { timeout: 5_000 });
+    await waitFor(() => expect(backend.menuState?.favourite).toBe(false));
+    await menu("toggle-favourite");
+    await waitFor(() => expect(backend.favourites).toEqual([{ kind: "tab", path: SONG }]));
+    await waitFor(() => expect(backend.menuState?.favourite).toBe(true));
+    expect(
+      screen.getByRole("button", { name: "Remove Practice Song from Favourites" }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
   it("lists the recent songs on the welcome screen and opens one", async () => {
     const { user } = await renderWithRecent();
     const list = screen.getByRole("heading", { name: "Recent songs" }).closest("section")!;
@@ -1388,6 +1403,30 @@ describe("App: the stem page looks like a song (#186)", () => {
     expect(within(stemTabs()).getByRole("button", { name: "New song" })).toBeInTheDocument();
     await user.click(within(stemTabs()).getByRole("button", { name: "Stemmed" }));
     expect(screen.getByRole("heading", { level: 1, name: "Stemmed" })).toBeInTheDocument();
+  });
+
+  it("marks a stem tab as used when it is switched to, so it moves up in Recent (#275)", async () => {
+    const { user, calls } = await renderApp();
+    await openStem("First", "aaaaaaaaaaaaaaaa");
+    await openStem("Second", "bbbbbbbbbbbbbbbb");
+    await user.click(within(stemTabs()).getByRole("button", { name: "First" }));
+    expect(calls).toContainEqual({ cmd: "stems_touch", args: { id: "aaaaaaaaaaaaaaaa" } });
+  });
+
+  it("stars the shown separated song from File › Add to Favourites (#279)", async () => {
+    await renderApp();
+    await openStem("First", "aaaaaaaaaaaaaaaa");
+    await waitFor(() => expect(backend.menuState?.favourite).toBe(false));
+    await menu("toggle-favourite");
+    await waitFor(() =>
+      expect(backend.favourites).toEqual([{ kind: "stem", id: "aaaaaaaaaaaaaaaa" }]),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Remove First from Favourites" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => expect(backend.menuState?.favourite).toBe(true));
+    await menu("toggle-favourite");
+    await waitFor(() => expect(backend.favourites).toEqual([]));
   });
 
   it("starts a new stem separation from the + button in the tab bar", async () => {

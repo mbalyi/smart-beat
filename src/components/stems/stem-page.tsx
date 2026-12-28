@@ -12,6 +12,7 @@ import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from
 import { createPortal } from "react-dom";
 
 import { ExternalLink } from "@/components/external-link";
+import { FavouriteButton } from "@/components/favourite-button";
 import { LabeledSlider } from "@/components/labeled-slider";
 import { MetronomeControl } from "@/components/shell/metronome-control";
 import { SpeedSelect } from "@/components/shell/speed-select";
@@ -31,6 +32,8 @@ import { usePosition, useStemState } from "@/components/stems/use-stem-player";
 import { useStemTempo, type DetectTempo } from "@/components/stems/use-stem-tempo";
 import { Button } from "@/components/ui/button";
 import { Toggle } from "@/components/ui/toggle";
+import { NO_SONG_MENU, useMenuState } from "@/hooks/use-menu-state";
+import { stemFavourite, useFavourites } from "@/hooks/use-favourites";
 import { STEM_LIMITS_URL } from "@/lib/project-info";
 import {
   readPracticePrefs,
@@ -181,6 +184,9 @@ export function StemPage({
   const skipped = song.skipped.map((kind) => STEM_LABELS[kind].toLowerCase());
 
   const inHeader = headerSlot !== null && headerSlot !== undefined;
+  // File › Add to Favourites works on the shown separated song (#279).
+  const starred = useFavourites().has(stemFavourite(song.id));
+  useMenuState({ ...NO_SONG_MENU, favourite: starred });
   const mainControls = (
     <div className="flex min-w-0 flex-wrap items-center justify-center gap-x-4 gap-y-2">
       <div className="flex items-center gap-1.5">
@@ -227,6 +233,12 @@ export function StemPage({
         >
           <DownloadIcon />
         </Button>
+        <FavouriteButton
+          item={stemFavourite(song.id)}
+          name={song.name}
+          size="icon-sm"
+          variant="outline"
+        />
         {savedPath && (
           <span
             data-testid="stems-saved"

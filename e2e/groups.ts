@@ -54,6 +54,7 @@ export const SMOKE_GROUPS = {
     "**/import-formats.spec.ts",
     "**/legacy-gp5.spec.ts",
     "**/credits.spec.ts",
+    "**/favourites.spec.ts",
   ],
   "smoke-score": [
     "**/score.spec.ts",

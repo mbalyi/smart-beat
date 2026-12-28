@@ -51,6 +51,7 @@ import { FileDragStore } from "@/lib/file-drag-store";
 import { dispatchMenuAction, useMenuActions } from "@/hooks/use-menu-actions";
 import { useExternalOpen } from "@/hooks/use-external-open";
 import { useRecentFiles } from "@/hooks/use-recent-files";
+import { stemFavourite, tabFavourite, useFavourites } from "@/hooks/use-favourites";
 import { useStemBundleOpened } from "@/hooks/use-stem-bundle-opened";
 import { initLayoutPrefs, readLayoutPrefs } from "@/lib/score/layout";
 import {
@@ -138,6 +139,7 @@ export function App() {
     songs,
     song,
     activate,
+    otherUsed,
     close,
     openPath,
     openFile,
@@ -392,9 +394,13 @@ export function App() {
     // Closing the shown page moves to its neighbour, or to the start screen with the last one.
     if (stemSong?.id === id) setActiveStemId(rest[Math.min(index, rest.length - 1)]?.id ?? null);
   };
+  /** Shows an open separated song's tab; it moves to the front of Recent (#275). */
   const activateStem = (id: string) => {
     activate(null);
     setActiveStemId(id);
+    otherUsed();
+    // The page and the list recover on their own if this fails: the time is only for ordering.
+    touchStemSong(id).catch(() => {});
   };
   const closing = songs.find((s) => s.id === pendingClose) ?? null;
 
@@ -550,6 +556,7 @@ export function App() {
   const showStemSong = (opened: StemSong) => {
     // The page and the list recover on their own if this fails: the time is only for ordering.
     touchStemSong(opened.id).catch(() => {});
+    otherUsed();
     addStemTab(opened);
   };
   /** Reads a saved `.sbstems` file into the library and shows its page, over any open song. */
@@ -597,7 +604,13 @@ export function App() {
   const importAudio = isEnabled("audio-2-tab")
     ? () => showDialog("audio-transcription")
     : undefined;
-  const recent = useRecentFiles((path) => void openPath(path), recentsVersion);
+  // Read again each time the start screen is shown, so its order is right (#275).
+  const recentFiles = useRecentFiles(
+    (path) => void openPath(path),
+    recentsVersion,
+    !song && !stemSong,
+  );
+  const recent = useMemo(() => recentFiles.map((entry) => entry.path), [recentFiles]);
   useExternalOpen((path) => void openPath(path));
   // A new install starts with a quiet layout; earlier users keep their panels (#83).
   const tour = useTour();
@@ -725,11 +738,24 @@ export function App() {
     });
   }, [song, stemSong]);
 
+  const favourites = useFavourites();
   useMenuActions((action) => {
     switch (action) {
       case "new-song":
         startNewSong();
         break;
+      case "toggle-favourite": {
+        // The shown item: a saved tab, or a separated song (the menu is disabled otherwise).
+        const item = song
+          ? song.path
+            ? tabFavourite(song.path)
+            : null
+          : stemSong
+            ? stemFavourite(stemSong.id)
+            : null;
+        if (item) void favourites.set(item, !favourites.has(item));
+        break;
+      }
       case "open":
         open();
         break;
@@ -888,7 +914,7 @@ export function App() {
                 onNewSong={startNewSong}
                 onShowShortcuts={() => showDialog("shortcuts")}
                 onShowLicenses={() => showDialog("licenses")}
-                recent={recent}
+                recent={recentFiles}
                 onOpenRecent={(path) => void openPath(path)}
                 onOpenCloud={(path) => void openPath(path)}
                 onOpenCloudStem={openSavedStems ? (path) => void openStemBundleAt(path) : undefined}
