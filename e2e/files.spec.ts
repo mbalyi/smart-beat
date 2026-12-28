@@ -64,6 +64,26 @@ test.describe("recent songs (#31)", () => {
     expect(await app.evaluate(() => window.__pendingOpen)).toEqual([]);
   });
 
+  test("imports a MIDI file the system hands over (double-click, Open With, #288)", async ({
+    app,
+  }) => {
+    // A tiny synthetic MIDI file (a C major scale on a piano track named "MIDI Song").
+    const midi = "/Users/me/Music/midi-song.mid";
+    await app.evaluate((p) => {
+      window.__pendingOpen.push(p);
+      return window.__emitTauriEvent("open-external-file", null);
+    }, midi);
+    await waitForScore(app);
+    await expect(
+      app.getByRole("heading", { level: 1, name: /midi-song|MIDI Song/i }),
+    ).toBeVisible();
+    await app.getByRole("combobox", { name: "Track" }).click();
+    await expect(app.getByRole("option", { name: /MIDI Song/ })).toBeVisible();
+    await app.keyboard.press("Escape");
+    expect(await app.evaluate(() => window.__recent)).toEqual([midi]);
+    expect(await app.evaluate(() => window.__pendingOpen)).toEqual([]);
+  });
+
   test("forgets a song that cannot be found any more", async ({ app }) => {
     const gone = "/Users/me/Music/gone.gp";
     await app.evaluate((p) => window.__emitTauriEvent("recent-changed", [p]), gone);

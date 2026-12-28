@@ -782,6 +782,30 @@ export async function setCrashReportSettings(enabled: boolean): Promise<CrashRep
   return call<CrashReportSettings>("set_crash_report_settings", { enabled });
 }
 
+/** Whether Smart Beat opens MIDI files (.mid, .midi) by default (mirrors `MidiDefaultApp` in the core). */
+export interface MidiDefaultApp {
+  /** This build can read and set the default: false in a development build, an AppImage without an installed desktop file or an unknown OS. */
+  supported: boolean;
+  /** Smart Beat is the default app for MIDI files; `null` when the system does not say (may happen on Windows). */
+  isDefault: boolean | null;
+  /** Windows: Make default opens Settings › Default apps, where the user picks Smart Beat. */
+  opensSettings: boolean;
+}
+
+/** Whether Smart Beat opens MIDI files by default. `null` in a browser. */
+export async function getMidiDefaultApp(): Promise<MidiDefaultApp | null> {
+  if (!isTauri()) return null;
+  return invoke<MidiDefaultApp>("midi_default_app");
+}
+
+/**
+ * Makes Smart Beat the default app for MIDI files and resolves to the state read back.
+ * On Windows it opens Settings › Default apps instead, where the user picks Smart Beat.
+ */
+export async function makeMidiDefaultApp(): Promise<MidiDefaultApp> {
+  return call<MidiDefaultApp>("make_midi_default_app");
+}
+
 export const getMenuShortcuts = () => call<Shortcut[]>("menu_shortcuts");
 
 /** Subscribes to native menu actions. Resolves to an unsubscribe function. */

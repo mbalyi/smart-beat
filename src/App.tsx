@@ -36,6 +36,7 @@ import { SkipLink } from "@/components/skip-link";
 import { useCloudFlush } from "@/hooks/use-cloud-flush";
 import { useUsageNotice } from "@/hooks/use-usage-notice";
 import { UpdateDialog } from "@/components/update-dialog";
+import { MidiDefaultPrompt } from "@/components/midi-default-prompt";
 import { Toaster } from "@/components/ui/sonner";
 import { Welcome } from "@/components/welcome";
 import {
@@ -1094,6 +1095,19 @@ export function App() {
       />
       <AiInstallerDialog />
       <UpdateDialog updater={updater} />
+      {/* Asked once, after everything else at start-up: What's new, the tour, an update (#288). */}
+      <MidiDefaultPrompt
+        blocked={
+          tour.state === null ||
+          tour.active !== null ||
+          tour.offerMainTour ||
+          dialog !== null ||
+          quitting ||
+          leaving ||
+          updater.open ||
+          updater.autoCheckPending
+        }
+      />
       <Toaster position="bottom-right" />
     </ShareProvider>
   );

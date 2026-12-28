@@ -36,6 +36,11 @@ export interface Updater {
   install: () => void;
   /** Later / Close. Ignored while an update is downloading or installing. */
   dismiss: () => void;
+  /**
+   * The automatic check of this start is still due or running, so its dialog may still appear.
+   * Other start-up prompts wait for it (#288), so two windows never open on top of each other.
+   */
+  autoCheckPending: boolean;
 }
 
 /**
@@ -45,6 +50,9 @@ export interface Updater {
 export function useUpdater({ autoCheck = true }: { autoCheck?: boolean } = {}): Updater {
   const [state, setState] = useState<UpdaterState>({ status: "idle" });
   const [open, setOpen] = useState(false);
+  const [autoCheckPending, setAutoCheckPending] = useState(
+    () => autoCheck && isTauri() && shouldAutoCheck(readLastAutoCheck(), Date.now()),
+  );
   const pending = useRef<PendingUpdate | null>(null);
   const running = useRef(false);
   /** The user asked while a check was already running: report its result too. */
@@ -65,7 +73,11 @@ export function useUpdater({ autoCheck = true }: { autoCheck?: boolean } = {}): 
         setState({ status: "checking" });
         setOpen(true);
       }
-      if (running.current) return;
+      if (running.current) {
+        // A check the user asked for is running: it shows its own result.
+        if (!manual) setAutoCheckPending(false);
+        return;
+      }
       running.current = true;
       track("update_check");
 
@@ -93,6 +105,7 @@ export function useUpdater({ autoCheck = true }: { autoCheck?: boolean } = {}): 
       } finally {
         report.current = false;
         running.current = false;
+        if (!manual) setAutoCheckPending(false);
       }
     },
     [release],
@@ -138,5 +151,5 @@ export function useUpdater({ autoCheck = true }: { autoCheck?: boolean } = {}): 
     setState({ status: "idle" });
   }, [release]);
 
-  return { state, open, checkNow, install, dismiss };
+  return { state, open, checkNow, install, dismiss, autoCheckPending };
 }

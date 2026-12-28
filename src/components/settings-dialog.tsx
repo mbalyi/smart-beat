@@ -1,11 +1,12 @@
 import {
   CloudIcon,
+  FileMusicIcon,
   KeyboardMusicIcon,
   MicIcon,
   ShieldCheckIcon,
   type LucideIcon,
 } from "lucide-react";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
 
 import settingsTitle from "@/assets/settings/settings-title.webp";
 import type { AppDialogProps } from "@/components/app-dialogs";
@@ -32,13 +33,17 @@ import { setCrashReports } from "@/lib/crash-reports";
 import { errorText } from "@/lib/errors";
 import {
   detectCloudFolders,
+  getAppInfo,
   getCloudFolder,
   getCrashReportSettings,
+  getMidiDefaultApp,
   isTauri,
+  makeMidiDefaultApp,
   pickCloudFolder,
   setCloudFolder,
   type CloudFolderCandidate,
   type CrashReportSettings,
+  type MidiDefaultApp,
 } from "@/lib/tauri";
 import { getUsageSettings, setUsageSettings, type UsageSettings } from "@/lib/telemetry";
 
@@ -160,7 +165,7 @@ function CrashReportSetting({ initial }: { initial: CrashReportSettings | null }
   );
 }
 
-export type SettingsSection = "audio" | "midi" | "cloud" | "privacy";
+export type SettingsSection = "audio" | "midi" | "cloud" | "files" | "privacy";
 
 /** The frame of the dialog: the neon ring and a height that never jumps between sections. */
 const SETTINGS_FRAME = `${DIALOG_NEON} h-[min(46rem,calc(100dvh-2rem))] sm:max-w-3xl`;
@@ -202,8 +207,8 @@ export function SettingsDialog({
             <DialogLogo src={settingsTitle} testId="settings-title-art" />
             <DialogTitle className="sr-only">Settings</DialogTitle>
             <DialogDescription className="text-base">
-              Choose your audio input and MIDI devices, connect your cloud storage and decide what
-              you share.
+              Choose your audio input and MIDI devices, connect your cloud storage, open MIDI files
+              with Smart Beat and decide what you share.
             </DialogDescription>
           </DialogHeader>
           <DialogBody className="gap-3 px-6 pb-4 md:px-9">
@@ -241,6 +246,17 @@ export function SettingsDialog({
                     <div className="border-t pt-4">
                       <CloudAccounts />
                     </div>
+                  </SettingsCard>
+                )}
+                {desktop && (
+                  <SettingsCard
+                    id="files"
+                    title="Files"
+                    icon={FileMusicIcon}
+                    register={register}
+                    testId="settings-files"
+                  >
+                    <LoadedMidiDefault />
                   </SettingsCard>
                 )}
                 <SettingsCard
@@ -328,6 +344,177 @@ function LoadedCrashReports() {
     >
       {(settings) => <CrashReportSetting initial={settings} />}
     </AsyncContent>
+  );
+}
+
+/** How to give MIDI files to another app: Smart Beat cannot undo the system default itself. */
+function otherAppHint(os: string | null): string {
+  switch (os) {
+    case "macos":
+      return "select a MIDI file in Finder, choose File › Get Info, pick the app under Open with and click Change All";
+    case "windows":
+      return "pick it in Windows Settings › Apps › Default apps";
+    default:
+      return "pick it in your desktop's default apps settings";
+  }
+}
+
+const MIDI_FAILED = "Smart Beat could not be made the default app for MIDI files.";
+
+async function loadMidiDefault() {
+  const [state, os] = await Promise.all([
+    getMidiDefaultApp(),
+    getAppInfo()
+      .then((info) => info.os)
+      .catch(() => null),
+  ]);
+  return { state, os };
+}
+
+function LoadedMidiDefault() {
+  const state = usePromise(loadMidiDefault);
+  return (
+    <AsyncContent
+      state={state}
+      loadingLabel="Loading the app for MIDI files…"
+      errorMessage={(error) =>
+        `The app that opens MIDI files could not be read. ${errorText(error)}`
+      }
+    >
+      {({ state: initial, os }) => <MidiDefaultSetting initial={initial} os={os} />}
+    </AsyncContent>
+  );
+}
+
+/**
+ * Settings › Open MIDI files with Smart Beat (#288): the state the system reports, read back
+ * after every change. Smart Beat can only make itself the default; it cannot undo that.
+ */
+function MidiDefaultSetting({
+  initial,
+  os,
+}: {
+  initial: MidiDefaultApp | null;
+  os: string | null;
+}) {
+  const switchId = useId();
+  const descriptionId = useId();
+  const [state, setState] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  /** Windows opened Settings › Default apps: the user picks Smart Beat there. */
+  const [sentToSettings, setSentToSettings] = useState(false);
+
+  const recheck = async () => {
+    setError(null);
+    try {
+      setState(await getMidiDefaultApp());
+    } catch (e) {
+      setError(`The app that opens MIDI files could not be read. ${errorText(e)}`);
+    }
+  };
+
+  // Back from Windows Settings: read the choice again.
+  const waitingForSettings = sentToSettings && state?.isDefault !== true;
+  const readAgain = useEffectEvent(() => void recheck());
+  useEffect(() => {
+    if (!waitingForSettings) return;
+    const onFocus = () => readAgain();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [waitingForSettings]);
+
+  if (!state?.supported) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        This version of Smart Beat cannot choose the app that opens MIDI files (for example a
+        development build).
+      </p>
+    );
+  }
+
+  const make = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await makeMidiDefaultApp();
+      setState(next);
+      if (next.opensSettings) setSentToSettings(true);
+      else if (next.isDefault !== true) {
+        setError(`${MIDI_FAILED} The system kept the app it had.`);
+      }
+    } catch (e) {
+      setError(`${MIDI_FAILED} ${errorText(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const on = state.isDefault === true;
+  const unknown = state.isDefault === null;
+  const description = on
+    ? `Double-clicking a .mid or .midi file opens it in Smart Beat. Smart Beat cannot switch this off itself: to open MIDI files with another app, ${otherAppHint(os)}.`
+    : state.opensSettings
+      ? "Double-click a .mid or .midi file to open it in Smart Beat. Windows asks you to choose Smart Beat yourself: this opens Settings › Default apps, where you pick Smart Beat for .mid and .midi files."
+      : "Double-click a .mid or .midi file to open it in Smart Beat, the same as your Guitar Pro files.";
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-start justify-between gap-4">
+        {unknown ? (
+          <span className="font-medium">Open MIDI files with Smart Beat</span>
+        ) : (
+          <>
+            <label htmlFor={switchId} className="font-medium">
+              Open MIDI files with Smart Beat
+            </label>
+            <Switch
+              id={switchId}
+              checked={on}
+              disabled={busy || on}
+              onCheckedChange={(next) => next && void make()}
+              aria-describedby={descriptionId}
+            />
+          </>
+        )}
+      </div>
+      <p id={descriptionId} className="text-sm text-muted-foreground">
+        {unknown
+          ? "Windows does not say which app opens MIDI files. Open Settings › Default apps and pick Smart Beat for .mid and .midi files there."
+          : description}
+      </p>
+      {unknown && (
+        <div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={() => void make()}
+          >
+            Open Default apps settings
+          </Button>
+        </div>
+      )}
+      {waitingForSettings && (
+        <div className="flex flex-col items-start gap-2">
+          <p role="status" className="text-sm">
+            {unknown
+              ? "Windows Settings is open. Pick Smart Beat for .mid and .midi files there."
+              : "Windows Settings is open, and MIDI files still open in another app. Pick Smart Beat for .mid and .midi files there, then check again."}
+          </p>
+          <Button type="button" variant="outline" size="sm" onClick={() => void recheck()}>
+            Check again
+          </Button>
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }
 

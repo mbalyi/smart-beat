@@ -19,6 +19,8 @@ Release notes for every version. The release workflow publishes the section that
 
 - **Favourites.** Star a tab or a separated song with the star on its card on the start page, in an open tab's toolbar, on the stem page, or with **File › Add to Favourites**. Starred songs stay in a new **Favourites** section above Recent songs for good (they are never pushed out), and a separated song you star is never cleared from the stem cache. A favourite whose file is gone can be removed from the list.
 
+- **MIDI files open in Smart Beat.** Once Smart Beat is the default app for them, double-clicking a `.mid` or `.midi` file opens it in Smart Beat (imported as MIDI), the same as a Guitar Pro file, whether the app is closed or already running, and Smart Beat is now listed for MIDI files in Open With. A one-time question, "Open MIDI files with Smart Beat?", and **Help › Settings › Open MIDI files with Smart Beat** set it; nothing changes until you choose **Make default**. Windows lets only you pick the default, so there it opens Settings › Default apps.
+
 - **Practice together: follow a player.** While you edit a tab together, the toolbar shows a round badge with the initials of each other player, in their colour (point at it for the name). Click a badge to follow that player: the view shows their track and keeps their cursor in sight as they move, and "Following …" says so. Click the badge again, press Escape, scroll, click in the score or make an edit to stop; it also stops when they leave.
 
 ### Changed

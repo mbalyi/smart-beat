@@ -208,6 +208,26 @@ describe("useUpdater: the automatic check", () => {
     expect(result.current.state).toEqual({ status: "idle" });
   });
 
+  it("says the automatic check is pending until it has answered (#288)", async () => {
+    mockTauri();
+    const { result } = renderHook(() => useUpdater());
+    expect(result.current.autoCheckPending).toBe(true);
+
+    await startup();
+
+    expect(result.current.autoCheckPending).toBe(false);
+  });
+
+  it("is not pending when no automatic check is due", async () => {
+    mockTauri();
+    localStorage.setItem(LAST_AUTO_CHECK_KEY, String(Date.now()));
+    const { result } = renderHook(() => useUpdater());
+    expect(result.current.autoCheckPending).toBe(false);
+    expect(renderHook(() => useUpdater({ autoCheck: false })).result.current.autoCheckPending).toBe(
+      false,
+    );
+  });
+
   it("remembers when it checked", async () => {
     mockTauri();
     vi.setSystemTime(new Date("2026-11-01T12:00:00Z"));

@@ -482,6 +482,18 @@
   window.__usage = { enabled: true, available: false, noticeSeen: true };
   /** Crash report settings (on by default): `available` simulates a build with a core DSN. */
   window.__crashReports = { enabled: true, available: false };
+  /**
+   * Whether Smart Beat opens MIDI files by default (#288). Already the default unless a test
+   * sets it, so the one-time prompt never shows by accident. `error` makes
+   * `make_midi_default_app` fail; `makes` counts its calls.
+   */
+  window.__midiDefault = {
+    supported: true,
+    isDefault: true,
+    opensSettings: false,
+    error: null,
+    makes: 0,
+  };
   /** Path the native Save dialog "picks" (`null` = Cancel). Set by tests. */
   window.__saveResult = null;
   /** Files written by `write_score_file`, by path: they can be opened again. */
@@ -694,6 +706,23 @@
       case "set_crash_report_settings":
         window.__crashReports = { ...window.__crashReports, enabled: args.enabled };
         return window.__crashReports;
+      // MIDI files (#288): `make_midi_default_app` sets the default and reads it back; on Windows
+      // (`opensSettings`) it only opens Settings, so the state stays as it was.
+      case "midi_default_app": {
+        const { supported, isDefault, opensSettings } = window.__midiDefault;
+        return { supported, isDefault, opensSettings };
+      }
+      case "make_midi_default_app": {
+        const state = window.__midiDefault;
+        state.makes += 1;
+        if (state.error) throw { kind: "io", message: state.error };
+        if (!state.opensSettings) state.isDefault = true;
+        return {
+          supported: state.supported,
+          isDefault: state.isDefault,
+          opensSettings: state.opensSettings,
+        };
+      }
       case "plugin:dialog|save":
         return window.__saveResult;
       case "update_menu_state":
