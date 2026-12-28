@@ -450,6 +450,33 @@ describe("EditPalette: boxes of effects", () => {
     expect(fx.onNoteEffect).toHaveBeenCalledWith("trill", 2);
   });
 
+  it("puts a mordent or turn on the note, next to the trill, and takes it off (#276)", async () => {
+    const editor = editorOf();
+    editor.setNoteEffect("ornament", model.NoteOrnament.Turn);
+    const { user, fx } = setup({ editor });
+    const cells = within(effects()).getAllByRole("button", { name: /^(Trill|Ornament)/ });
+    expect(cells.map((c) => c.getAttribute("aria-label")?.split(",")[0])).toEqual([
+      "Trill",
+      "Ornament",
+    ]);
+    await user.click(screen.getByRole("button", { name: /^Ornament/ }));
+    const ornaments = await box("Ornament");
+    expect(
+      within(ornaments)
+        .getAllByRole("button")
+        .map((b) => b.getAttribute("aria-label")),
+    ).toEqual(["Upper mordent", "Lower mordent", "Turn", "Inverted turn"]);
+    expect(within(ornaments).getByRole("button", { name: "Turn" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await user.click(within(ornaments).getByRole("button", { name: "Lower mordent" }));
+    expect(fx.onNoteEffect).toHaveBeenLastCalledWith("ornament", model.NoteOrnament.LowerMordent);
+    await user.click(screen.getByRole("button", { name: /^Ornament/ }));
+    await user.click(within(await box("Ornament")).getByRole("button", { name: "Turn" }));
+    expect(fx.onNoteEffect).toHaveBeenLastCalledWith("ornament", model.NoteOrnament.None);
+  });
+
   it("sets beat effects: brush, pick stroke, rasgueado, wah, fade and tremolo", async () => {
     const { user, fx } = setup();
     await user.click(screen.getByRole("button", { name: "Brush / arpeggio" }));

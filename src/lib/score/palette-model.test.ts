@@ -156,6 +156,8 @@ describe("palette model", () => {
     has(note("trill", 1));
     has(note("trill", 2));
     for (const c of NOTE_EFFECTS.trillSpeed.choices) has(note("trillSpeed", c.value));
+    // Mordents and turns (#276).
+    for (const c of NOTE_EFFECTS.ornament.choices.slice(1)) has(note("ornament", c.value));
     for (const id of ["pickStroke", "brush", "tremolo", "fade", "wah", "rasgueado"]) {
       for (const c of BEAT_EFFECTS[id as "brush"].choices.slice(1)) has(beat(id, c.value));
     }

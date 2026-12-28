@@ -53,6 +53,7 @@ const {
   HarmonicType,
   KeySignatureType: KeyType,
   NoteAccidentalMode,
+  NoteOrnament,
   Ottavia,
   PickStroke,
   SlideInType,
@@ -631,6 +632,33 @@ const TRILL_BOX: PaletteBox = {
   ],
 };
 
+/** Mordents and turns are flat, small glyphs: drawn bigger. */
+const ORNAMENT = "text-[1.8rem]";
+
+/** Mordents and turns (#276): one per note, pressing the one that is on takes it off. */
+const ORNAMENT_BOX: PaletteBox = {
+  id: "ornament",
+  label: "Ornament",
+  columns: 4,
+  idle: glyph("ornamentShortTrill", ORNAMENT),
+  groups: [
+    {
+      items: [
+        noteItem("ornament", glyph("ornamentShortTrill", ORNAMENT), {
+          value: NoteOrnament.UpperMordent,
+        }),
+        noteItem("ornament", glyph("ornamentMordent", ORNAMENT), {
+          value: NoteOrnament.LowerMordent,
+        }),
+        noteItem("ornament", glyph("ornamentTurn", ORNAMENT), { value: NoteOrnament.Turn }),
+        noteItem("ornament", glyph("ornamentTurnInverted", ORNAMENT), {
+          value: NoteOrnament.InvertedTurn,
+        }),
+      ],
+    },
+  ],
+};
+
 const GRACE_BOX: PaletteBox = {
   id: "grace",
   label: "Grace note",
@@ -1023,6 +1051,7 @@ export const PALETTE_SECTIONS: PaletteSection[] = [
             ),
           ),
           box(TRILL_BOX),
+          box(ORNAMENT_BOX),
           box(GRACE_BOX),
         ],
       },

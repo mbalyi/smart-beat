@@ -11,6 +11,7 @@ import { writeMidi } from "@/lib/export/midi";
 import { writeMusicXml } from "@/lib/export/musicxml";
 import { writeMscx, writeMscz } from "@/lib/export/musescore";
 import { writeMxl } from "@/lib/export/mxl";
+import { signWarnings, type NotationSign } from "@/lib/export/notation-signs";
 import type { Score } from "@/lib/score/model";
 import type { MixerSettings } from "@/lib/tauri";
 import { withoutDrumTabs } from "@/lib/score/drum-tab";
@@ -132,7 +133,26 @@ export function exportScore(
   return withoutDrumTabs(score, () => buildFile(score, format, mix));
 }
 
+/** The notation signs a format leaves out, and what the format is called in the warnings. */
+const LACKING: Partial<Record<ExportFormat, { product: string; signs: NotationSign[] }>> = {
+  gp5: { product: "Guitar Pro 5", signs: ["ornaments"] },
+  gp4: { product: "Guitar Pro 4", signs: ["ornaments"] },
+  gp3: { product: "Guitar Pro 3", signs: ["ornaments"] },
+  mscz: { product: "MuseScore", signs: ["ornaments"] },
+  mscx: { product: "MuseScore", signs: ["ornaments"] },
+  musicxml: { product: "MusicXML export", signs: ["ornaments"] },
+  mxl: { product: "MusicXML export", signs: ["ornaments"] },
+};
+
 function buildFile(score: Score, format: ExportFormat, mix: MixerSettings | null): ExportResult {
+  const result = writeFile(score, format, mix);
+  const lacking = LACKING[format];
+  if (!lacking) return result;
+  const extra = signWarnings(score, lacking.product, lacking.signs);
+  return extra.length === 0 ? result : { ...result, warnings: [...result.warnings, ...extra] };
+}
+
+function writeFile(score: Score, format: ExportFormat, mix: MixerSettings | null): ExportResult {
   return withMix(score, mix, (): ExportResult => {
     switch (format) {
       case "gp":
