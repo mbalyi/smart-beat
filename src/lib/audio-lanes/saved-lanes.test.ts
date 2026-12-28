@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { autosavedMix, lanesPart } from "@/lib/audio-lanes/saved-lanes";
+import { autosavedMix, changesLanes, lanesPart } from "@/lib/audio-lanes/saved-lanes";
 import { EMPTY_AUDIO, newLane } from "@/lib/audio-lanes/model";
 import type { AudioTrackSettings, MixerSettings } from "@/lib/tauri";
 
@@ -21,7 +21,7 @@ describe("autosavedMix (#280)", () => {
     const kept = autosavedMix(mix(edited), lanesPart(mix(saved)));
     expect(kept.master).toBe(0.7);
     expect(kept.tracks[0]).toMatchObject({ volume: 0.5, mute: true });
-    expect(kept.audio).toBe(saved);
+    expect(kept.audio).toEqual(saved);
   });
 
   it("keeps no lanes for a song saved without any", () => {
@@ -40,5 +40,44 @@ describe("autosavedMix (#280)", () => {
     const current = mix(edited);
     autosavedMix(current, lanesPart(mix()));
     expect(current.audio).toBe(edited);
+  });
+});
+
+describe("a lane's mixer settings keep saving themselves (#280)", () => {
+  const muted = {
+    ...saved,
+    lanes: saved.lanes.map((lane) => ({ ...lane, mute: true, volume: 0.25, pan: -0.5 })),
+  };
+
+  it("keeps the volume, pan and mute a saved lane has now", () => {
+    const kept = autosavedMix(mix(muted), lanesPart(mix(saved)));
+    expect(kept.audio?.lanes[0]).toMatchObject({ mute: true, volume: 0.25, pan: -0.5 });
+    // The rest of the lane is as it was saved.
+    expect({ ...kept.audio!.lanes[0], mute: false, volume: 1, pan: 0 }).toEqual({
+      ...saved.lanes[0],
+      mute: false,
+      volume: 1,
+      pan: 0,
+    });
+  });
+
+  it("keeps a lane added since the save out, whatever its mixer settings", () => {
+    const kept = autosavedMix(mix(edited), lanesPart(mix(saved)));
+    expect(kept.audio?.lanes.map((l) => l.id)).toEqual(["lane-saved"]);
+  });
+
+  it("does not count a lane's volume, pan, mute or solo as an unsaved change", () => {
+    expect(changesLanes(saved, muted)).toBe(false);
+    expect(
+      changesLanes(saved, { ...saved, lanes: saved.lanes.map((l) => ({ ...l, solo: true })) }),
+    ).toBe(false);
+  });
+
+  it("counts every other change of the lanes", () => {
+    expect(changesLanes(saved, edited)).toBe(true);
+    expect(
+      changesLanes(saved, { ...saved, lanes: saved.lanes.map((l) => ({ ...l, name: "Renamed" })) }),
+    ).toBe(true);
+    expect(changesLanes(saved, { ...saved, ripple: "all" })).toBe(true);
   });
 });

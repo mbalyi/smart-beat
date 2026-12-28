@@ -54,6 +54,7 @@ import {
   trimToRange,
   type TimeRange,
 } from "@/lib/audio-lanes/range-edits";
+import { changesLanes } from "@/lib/audio-lanes/saved-lanes";
 import { snapMs, type SongGrid } from "@/lib/audio-lanes/sync";
 import { trimToLine } from "@/lib/audio-lanes/trim-line";
 import { errorText } from "@/lib/errors";
@@ -292,13 +293,21 @@ export function useAudioLanes(options: AudioLanesOptions) {
   useEffect(() => {
     edits.current = { onEdited, onAudioAdded };
   });
-  /** Notes a change of the lanes: `added` when this player's edit added audio. */
-  const noteEdit = useCallback((added: boolean) => {
-    editedNow.current = true;
-    setEdited(true);
-    edits.current.onEdited?.();
-    if (added) edits.current.onAudioAdded?.();
-  }, []);
+  /**
+   * Notes a change of the lanes from `before` to `after`. A lane's volume, pan, mute or solo is
+   * no unsaved change (they keep saving themselves, as the mixer does). `own`: this player's edit,
+   * which turns Edit Mode on when it adds audio.
+   */
+  const noteEdit = useCallback(
+    (before: AudioLanesSettings, after: AudioLanesSettings, own = true) => {
+      if (!changesLanes(before, after)) return;
+      editedNow.current = true;
+      setEdited(true);
+      edits.current.onEdited?.();
+      if (own && addsAudio(before, after)) edits.current.onAudioAdded?.();
+    },
+    [],
+  );
   /** The song was saved, with the lanes as they are now. */
   const markSaved = useCallback(() => {
     editedNow.current = false;
@@ -418,7 +427,7 @@ export function useAudioLanes(options: AudioLanesOptions) {
       setLastEditAt(Date.now());
       audioRef.current = next;
       commit(next);
-      noteEdit(addsAudio(before, next));
+      noteEdit(before, next);
     },
     [blocked, commit, finishGesture, inSession, noteEdit, rememberPatches],
   );
@@ -447,7 +456,7 @@ export function useAudioLanes(options: AudioLanesOptions) {
       if (next === before) return;
       audioRef.current = next;
       commit(next);
-      noteEdit(addsAudio(before, next));
+      noteEdit(before, next);
     },
     [blocked, commit, noteEdit],
   );
@@ -473,7 +482,7 @@ export function useAudioLanes(options: AudioLanesOptions) {
       audioRef.current = target;
       commit(target);
       setLastEditAt(Date.now());
-      noteEdit(false);
+      noteEdit(current, target, false);
       return true;
     },
     [commit, finishGesture, noteEdit, rememberPatches],
@@ -485,11 +494,12 @@ export function useAudioLanes(options: AudioLanesOptions) {
     const { past, future } = history.current;
     const previous = past[past.length - 1];
     if (!previous) return false;
-    remember({ past: past.slice(0, -1), future: [audioRef.current, ...future] });
+    const current = audioRef.current;
+    remember({ past: past.slice(0, -1), future: [current, ...future] });
     audioRef.current = previous;
     commit(previous);
     setLastEditAt(Date.now());
-    noteEdit(false);
+    noteEdit(current, previous, false);
     return true;
   }, [blocked, commit, inSession, noteEdit, stepPatches]);
 
@@ -499,11 +509,12 @@ export function useAudioLanes(options: AudioLanesOptions) {
     const { past, future } = history.current;
     const next = future[0];
     if (!next) return false;
-    remember({ past: [...past, audioRef.current], future: future.slice(1) });
+    const current = audioRef.current;
+    remember({ past: [...past, current], future: future.slice(1) });
     audioRef.current = next;
     commit(next);
     setLastEditAt(Date.now());
-    noteEdit(false);
+    noteEdit(current, next, false);
     return true;
   }, [blocked, commit, inSession, noteEdit, stepPatches]);
 
@@ -531,10 +542,11 @@ export function useAudioLanes(options: AudioLanesOptions) {
         if (!received) return false;
         const next = unsent.length > 0 ? applyAudioOps(received, unsent, ghosts.current) : received;
         baseline.current = base ? (receiveAudioOps(base, ops) ?? received) : received;
+        const previous = audioRef.current;
         audioRef.current = next;
         commitRef.current(next);
         // Another player's edit changes the host's song; a guest's copy is the host's (#280).
-        if (!own && hosting.current) noteEditRef.current(false);
+        if (!own && hosting.current) noteEditRef.current(previous, next, false);
         // The files these lanes play are asked for at once, before anything tries to open them.
         sharingRef.current?.sourcesChanged?.(next.sources);
         return true;

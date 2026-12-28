@@ -202,8 +202,18 @@ describe("useAudioLanes unsaved changes", () => {
     expect(onEdited).toHaveBeenCalledOnce();
     expect(onAudioAdded).not.toHaveBeenCalled();
     // A quiet edit inside a drag counts too.
-    act(() => lanesNow().applyQuiet((a) => updateLane(a, "lane-a", { volume: 0.4 })));
+    act(() => lanesNow().applyQuiet((a) => updateLane(a, "lane-a", { height: 120 })));
     expect(onEdited).toHaveBeenCalledTimes(2);
+  });
+
+  it("a lane's volume, pan, mute or solo is no unsaved change: it saves itself", () => {
+    const { onEdited } = setup(withSource());
+    act(() => lanesNow().apply((a) => updateLane(a, "lane-a", { mute: true })));
+    act(() => lanesNow().applyQuiet((a) => updateLane(a, "lane-a", { volume: 0.4, pan: 0.5 })));
+    act(() => void lanesNow().undo());
+    expect(lanesNow().audio.lanes[0]!.mute).toBe(false);
+    expect(lanesNow().edited).toBe(false);
+    expect(onEdited).not.toHaveBeenCalled();
   });
 
   it("undo does not make the lanes look saved; only Save does", () => {

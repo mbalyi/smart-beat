@@ -2131,7 +2131,9 @@ export function ScoreWorkspace({
     onEdited: () => onEditedChange?.(true),
     // Adding audio (a lane, an import, a drop, a sample, a recording, stems) turns Edit Mode on.
     onAudioAdded: () => {
-      if (tabsHiddenRef.current || together.readOnly) return;
+      // Not while the continuous view is blank: there is no tab to edit (#269).
+      if ((tabsHiddenRef.current && layoutRef.current === "horizontal") || together.readOnly)
+        return;
       if (practiceView) leavePracticeView();
       setEditing(true);
     },
