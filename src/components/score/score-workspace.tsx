@@ -34,6 +34,7 @@ import { ScoreLanesBand } from "@/components/audio-lanes/score-lanes-band";
 import { StudioView } from "@/components/audio-lanes/studio-view";
 import { useScoreBarBounds } from "@/components/audio-lanes/use-score-bar-bounds";
 import { useAudioLanes } from "@/components/audio-lanes/use-audio-lanes";
+import { autosavedMix, lanesPart, type SavedLanes } from "@/lib/audio-lanes/saved-lanes";
 import { fileNameOf, sourceEntries, type LaneSharing } from "@/lib/audio-lanes/collab";
 import { useRecordAudio } from "@/components/audio-lanes/use-record-audio";
 import { ArmedLaneBar } from "@/components/audio-lanes/armed-lane-bar";
@@ -417,8 +418,16 @@ function storeInstrumentView(shown: boolean) {
   }
 }
 
-/** Saves the mix shortly after it changes, and right away when the song closes. */
-function useSavedMix(song: ScoreDocument, mix: MixerSettings, enabled: boolean) {
+/**
+ * Saves the mix shortly after it changes, and right away when the song closes. The lanes go in
+ * as they were last saved (`savedLanes`), never as they are being edited.
+ */
+function useSavedMix(
+  song: ScoreDocument,
+  mix: MixerSettings,
+  enabled: boolean,
+  savedLanes: SavedLanes,
+) {
   const pending = useRef<MixerSettings | null>(null);
 
   const flush = useEffectEvent(() => {
@@ -432,10 +441,10 @@ function useSavedMix(song: ScoreDocument, mix: MixerSettings, enabled: boolean) 
 
   useEffect(() => {
     if (!enabled || mix === song.mix) return;
-    pending.current = mix;
+    pending.current = autosavedMix(mix, savedLanes);
     const timer = setTimeout(flush, SAVE_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [enabled, mix, song.mix]);
+  }, [enabled, mix, song.mix, song.fileKey, savedLanes]);
 
   useEffect(() => () => flush(), []);
 }
@@ -641,19 +650,22 @@ export function ScoreWorkspace({
   const stack = reconcileStack(stackedTracks, score.tracks, trackObject);
   const stackRef = useRef(stack);
   stackRef.current = stack;
-  // Lanes shown under the tabs need the continuous layout, so a song saved with some opens in it.
+  // Lanes shown under the tabs need the continuous layout, so a song saved with some opens in it;
+  // so does a song saved with every tab hidden (#269).
   const [layout, setLayout] = useState<Layout>(() =>
-    (song.mix.visibleTracks?.length ?? 0) > 1 || (isTauri() && hasBandRows(lanesOf(song.mix)))
+    (song.mix.visibleTracks?.length ?? 0) > 1 ||
+    !!song.mix.tabsHidden ||
+    (isTauri() && hasBandRows(lanesOf(song.mix)))
       ? "horizontal"
       : "page",
   );
-  // The continuous view shows only the audio lanes, no tab, until a tab track is turned on (#231).
-  // The track that was edited stays remembered in `trackIndex` and `stack`.
-  const [tabsHidden, setTabsHidden] = useState(
-    () => !!song.mix.tabsHidden && isTauri() && hasBandRows(lanesOf(song.mix)),
-  );
+  // The continuous view shows no tab, only the audio lanes or nothing at all, until a tab track is
+  // turned on (#231, #269). The track that was edited stays remembered in `trackIndex` and `stack`.
+  const [tabsHidden, setTabsHidden] = useState(() => !!song.mix.tabsHidden);
   const tabsHiddenRef = useRef(tabsHidden);
   tabsHiddenRef.current = tabsHidden;
+  // The view shows no tab: only in the continuous layout; the page layout shows the edited track.
+  const blank = tabsHidden && layout === "horizontal";
   /** A stack for the player; only several tracks make one. */
   const stackArg = (tracks: readonly Track[]) => (tracks.length > 1 ? stackFor(tracks) : undefined);
   /** The stack as the player takes it (score indexes and the notation of each track). */
@@ -851,7 +863,13 @@ export function ScoreWorkspace({
     score.tracks.every((t, i) => t === originalTracks[i]);
   // Only the desktop app can store settings, and only for the file's own tracks.
   const saved = isTauri() && song.fileKey !== null && sameTracks;
-  useSavedMix(song, mix, saved);
+  /** The lanes as the song was opened or last saved: what the kept mix holds (#280). */
+  const [savedLanes, setSavedLanes] = useState<SavedLanes>(() => lanesPart(song.mix));
+  useSavedMix(song, mix, saved, savedLanes);
+  /** Whether the lanes changed since the last save (set once the lanes are known, below). */
+  const lanesEdited = useRef<() => boolean>(() => false);
+  /** A save stored the lanes too: they are no unsaved change any more (set below). */
+  const lanesSaved = useRef<() => void>(() => {});
 
   const m4aSupported = useM4aSupport();
   const pdfSupported = usePdfSupport();
@@ -864,7 +882,12 @@ export function ScoreWorkspace({
       if (!player) return Promise.reject(new Error("The score is not ready yet."));
       return player.renderAudio(onProgress);
     },
-    onSaved: (saved) => onSaved?.(saved),
+    onSaved: (saved) => {
+      // The lanes went into the file with the rest: the kept mix has them from now on.
+      setSavedLanes(lanesPart(mixRef.current));
+      lanesSaved.current();
+      onSaved?.(saved);
+    },
     onEditedChange,
     onReload: onReloadFromDisk,
   });
@@ -1271,8 +1294,9 @@ export function ScoreWorkspace({
       stack: stackArg(reconcileStack(stackRef.current, score.tracks, shown)),
     });
     dispatchPractice({ type: "bar-count", count: score.masterBars.length });
-    // Right away (not in an effect): a New or Open right after an edit must ask first.
-    onEditedChange?.(editor.edited);
+    // Right away (not in an effect): a New or Open right after an edit must ask first. Lane
+    // changes count too: a score undo back to the saved score leaves them unsaved (#280).
+    onEditedChange?.(editor.edited || lanesEdited.current());
   });
 
   const onCursorChange = useEffectEvent(() => updateOverlay());
@@ -1402,6 +1426,14 @@ export function ScoreWorkspace({
     repeatStart: editor.repeatState("start"),
     repeatEnd: editor.repeatState("end"),
     repeatCount: editor.repeatCount(),
+    clef: (clef, ottava) => editor.clefState(clef, ottava),
+    barline: (style) => editor.barlineState(style),
+    barRepeat: (bars) => editor.barRepeatState(bars),
+    canBarRepeat: (bars) => editor.canRepeatBars(bars),
+    barRepeatReplacesMusic: (bars) => editor.barRepeatReplacesMusic(bars),
+    slur: editor.slurState,
+    tieChord: editor.tieChordState,
+    stem: (direction) => editor.stemState(direction),
   };
 
   /** Chord names for the selected notes (or the cursor's), in the key's spelling. */
@@ -1490,8 +1522,9 @@ export function ScoreWorkspace({
   const changeTrack = (index: number) => {
     const next = score.tracks[index];
     if (!next) return;
-    // With the tabs hidden, choosing a track shows it alone, below nothing but the lanes.
-    if (tabsHiddenRef.current) {
+    // With the tabs hidden, choosing a track shows it alone, below nothing but the lanes. The page
+    // layout shows the chosen track anyway, so there the continuous view stays blank (#269).
+    if (tabsHiddenRef.current && layoutRef.current === "horizontal") {
       setTabsHidden(false);
       switchTrack(index, [next]);
       return;
@@ -1516,7 +1549,7 @@ export function ScoreWorkspace({
     else playerRef.current?.showTrack(index, shownView);
   };
 
-  /** Shows only the audio lanes: the tab leaves the view and editing stops. */
+  /** Shows only the audio lanes (or nothing): the tab leaves the view and editing stops. */
   const hideTabs = () => {
     setTabsHidden(true);
     setEditing(false);
@@ -1535,12 +1568,13 @@ export function ScoreWorkspace({
       return;
     }
     const before = stackRef.current;
-    if (before.length < 2 && before[0] === target && bandWanted) {
-      // The last tab can go while audio lanes are in the view: only the lanes stay.
+    const { stack: next, active } = toggleInStack(before, target, trackObject);
+    if (next.length === 0) {
+      // The last tab can go: only the audio lanes stay, or the view is blank (#269). The stack is
+      // kept, so the edited track is still remembered.
       hideTabs();
       return;
     }
-    const { stack: next, active } = toggleInStack(before, target, trackObject);
     if (active !== trackObject) switchTrack(score.tracks.indexOf(active), next);
     else applyStack(next);
     if (before.length < 2 && next.length > 1) trackUsage("multi_track_view");
@@ -1572,6 +1606,8 @@ export function ScoreWorkspace({
 
   const changeLayout = (next: Layout) => {
     if (next === "horizontal" && layout !== "horizontal") trackUsage("continuous_view");
+    // Back to a blank continuous view: there is no tab to edit (#269).
+    if (next === "horizontal" && tabsHiddenRef.current) setEditing(false);
     setLayout(next);
     playerRef.current?.setLayout(next);
   };
@@ -1930,7 +1966,7 @@ export function ScoreWorkspace({
   }
   useEffect(() => {
     editingBlocked.current = () => {
-      if (tabsHidden) {
+      if (blank) {
         toast.info("Turn on a tab track to edit it", { id: "tabs-hidden" });
         return true;
       }
@@ -1950,10 +1986,13 @@ export function ScoreWorkspace({
     };
     // Every change of the music goes through the editor: a guest's copy refuses all of them.
     editor.blocked = () => editingBlocked.current();
+    // Notices the player should not miss, e.g. tracks skipped by an all-tracks paste (#278).
+    editor.notice = (message) => toast.info(message, { id: "editor-notice" });
     return () => {
       editor.blocked = null;
+      editor.notice = null;
     };
-  }, [together.readOnly, together.edit.live, editor, tabsHidden]);
+  }, [together.readOnly, together.edit.live, editor, blank]);
   // A session plays with the SoundFonts, and nobody moves the cursor with a click while its song
   // plays (the two computers would be at different places).
   useEffect(() => {
@@ -2088,7 +2127,19 @@ export function ScoreWorkspace({
       const end = Math.min(last, Math.max(start, Math.ceil(barAt(range.endMs)) - 1));
       loopBars(start, end);
     },
+    // Lane changes are unsaved changes of the tab (#280).
+    onEdited: () => onEditedChange?.(true),
+    // Adding audio (a lane, an import, a drop, a sample, a recording, stems) turns Edit Mode on.
+    onAudioAdded: () => {
+      // Not while the continuous view is blank: there is no tab to edit (#269).
+      if ((tabsHiddenRef.current && layoutRef.current === "horizontal") || together.readOnly)
+        return;
+      if (practiceView) leavePracticeView();
+      setEditing(true);
+    },
   });
+  lanesEdited.current = lanes.isEdited;
+  lanesSaved.current = lanes.markSaved;
   // While stopped, the edit cursor is where playback is: a seek or a pause moves it along, so
   // Split and Paste work at the line the user sees.
   // The shared lanes' files and which of them are open here: the session moves what is missing.
@@ -2143,10 +2194,10 @@ export function ScoreWorkspace({
   const partTarget = useRef<PartDropTarget | null>(null);
   partTarget.current = {
     active: () => true,
-    rects: () => (tabsHidden ? null : (playerRef.current?.placementRects() ?? null)),
+    rects: () => (blank ? null : (playerRef.current?.placementRects() ?? null)),
     spotAt: (clientX, clientY) => {
       const box = surfaceRef.current?.getBoundingClientRect();
-      if (!box || tabsHidden) return null;
+      if (!box || blank) return null;
       return playerRef.current?.placementAt(clientX - box.left, clientY - box.top) ?? null;
     },
     kindOf: (index) => summary.tracks[index]?.kind ?? null,
@@ -2211,8 +2262,8 @@ export function ScoreWorkspace({
           : `This tab has room for ${free} more audio ${free === 1 ? "track" : "tracks"} (up to ${MAX_LANES}), and ${items.length} were chosen.`,
       );
     }
+    // The lanes report the change (and turn Edit Mode on) themselves.
     lanes.apply((audio) => addStemLanes(audio, stemSong, items));
-    onEditedChange?.(true);
   });
   useEffect(() => registerStemLaneTarget(song.id, (...args) => takeStems(...args)), [song.id]);
   // A lane's eye shows it under the tabs in the continuous layout, on the bars as drawn there.
@@ -2222,12 +2273,8 @@ export function ScoreWorkspace({
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
   useEffect(() => {
-    if (!bandWanted) {
-      // The last lane is hidden: the tabs always have something to show again.
-      if (tabsHiddenRef.current) setTabsHidden(false);
-      return;
-    }
-    if (layoutRef.current === "horizontal") return;
+    // The last lane hidden leaves the tabs as they were: a blank view stays blank (#269).
+    if (!bandWanted || layoutRef.current === "horizontal") return;
     // Coming from the page layout the view starts with the lane alone; tabs are turned on after.
     setLayout("horizontal");
     playerRef.current?.setLayout("horizontal");
@@ -3364,6 +3411,13 @@ export function ScoreWorkspace({
       trackUsage("delete_selection");
       editor.deleteAtCursor();
     },
+    // The selection's time span on every track (#278).
+    onCopyAllTracks: () => editor.copyAllTracks(),
+    onCutAllTracks: () => editor.cutAllTracks(),
+    onDeleteAllTracks: () => {
+      trackUsage("delete_selection");
+      editor.deleteAllTracks();
+    },
     onInsertBarBefore: (at) => editor.insertBar("before", at),
     onInsertBarAfter: (at) => editor.insertBar("after", at),
     onCopyBar: (at) => editor.copyBar(at),
@@ -3580,12 +3634,18 @@ export function ScoreWorkspace({
     onRest: () => editor.clearNotes(),
     onFillRests: () => editor.fillWithRests(),
     onTie: () => editor.toggleTie(),
+    onSlur: () => editor.toggleSlur(),
+    onTieChord: () => editor.toggleTieChord(),
+    onStem: (direction) => editor.setStemDirection(direction),
     onInsertBeat: () => editor.insertBeat(),
     onDeleteBeat: () => editor.deleteBeats(),
     onVoice: (v) => editor.switchVoice(v),
     onBar: openBarDialog,
     onBarSettings: (changes) =>
       submitBar(cursorBar, { ...barSettingsOf(score, cursorBar), ...changes }),
+    onClef: (clef, ottava) => editor.setClef(clef, ottava),
+    onBarline: (style) => editor.setBarline(style),
+    onBarRepeat: (bars) => editor.setBarRepeat(bars),
     onShortcuts,
     onDone: focusScore,
   };
@@ -3636,7 +3696,7 @@ export function ScoreWorkspace({
             ? {
                 current: song.encoding,
                 choice: song.encodingChoice ?? "auto",
-                edited: editor.edited,
+                edited: editor.edited || lanes.edited,
                 onChange: onReopenWithEncoding,
               }
             : undefined
@@ -3684,7 +3744,7 @@ export function ScoreWorkspace({
           record={recordButton}
           editing={editing}
           onToggleEditing={toggleEditing}
-          edited={editor.edited}
+          edited={editor.edited || lanes.edited}
           undoLabel={editor.undoLabel}
           redoLabel={editor.redoLabel}
           onUndo={() => {
@@ -3839,12 +3899,27 @@ export function ScoreWorkspace({
               selection={selectedBars()}
               editing={editing}
               canPaste={editor.hasClipboard}
+              onSelectionMenu={() =>
+                score.tracks.length > 1 &&
+                tour.hint(
+                  "all-tracks-clipboard",
+                  null,
+                  "Copy all tracks, Cut all tracks and Delete all tracks work on the selected time of every track at once, hidden and drum tracks included.",
+                )
+              }
             >
               <ScoreView
                 viewportRef={viewportRef}
                 surfaceRef={surfaceRef}
-                label={tabsHidden ? "Score: audio lanes" : `Score: ${track.name}`}
-                tabsHidden={tabsHidden}
+                label={
+                  blank
+                    ? bandWanted
+                      ? "Score: audio lanes"
+                      : "Score: no tracks shown"
+                    : `Score: ${track.name}`
+                }
+                tabsHidden={blank}
+                emptyState={blank && !bandWanted}
                 partDrop={partDrop}
                 layout={layout}
                 rendering={rendering}
@@ -4040,7 +4115,7 @@ export function ScoreWorkspace({
             tracks={summary.tracks}
             shown={trackIndex}
             stack={{
-              indexes: tabsHidden ? [] : stackToIndexes(stack, score.tracks),
+              indexes: blank ? [] : stackToIndexes(stack, score.tracks),
               stacking: layout === "horizontal",
               hasBand: bandWanted,
             }}

@@ -23,6 +23,7 @@ const {
   FadeType,
   HarmonicType,
   NoteAccidentalMode,
+  NoteOrnament,
   Ottavia,
   PickStroke,
   Rasgueado,
@@ -207,6 +208,26 @@ export const NOTE_EFFECTS = {
     get: (n) => (n.isTrill ? Math.max(0, n.trillValue - trillBase(n)) : 0),
     set: (n, value) => {
       n.trillValue = value > 0 ? trillBase(n) + value : -1;
+    },
+  },
+  ornament: {
+    id: "ornament",
+    label: "Ornament",
+    short: "Orn.",
+    kinds: MELODIC,
+    scope: "note",
+    on: NoteOrnament.UpperMordent,
+    // One ornament per note; a trill may still be on the same note (#276).
+    choices: [
+      { value: NoteOrnament.None, label: "No ornament" },
+      { value: NoteOrnament.UpperMordent, label: "Upper mordent" },
+      { value: NoteOrnament.LowerMordent, label: "Lower mordent" },
+      { value: NoteOrnament.Turn, label: "Turn" },
+      { value: NoteOrnament.InvertedTurn, label: "Inverted turn" },
+    ],
+    get: (n) => n.ornament,
+    set: (n, value) => {
+      n.ornament = value;
     },
   },
   trillSpeed: {

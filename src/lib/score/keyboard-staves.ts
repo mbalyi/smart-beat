@@ -34,10 +34,6 @@ export function keyboardStaves(score: Score): StaffPosition[] {
   return found;
 }
 
-/** The text of the archive entry for these staves. */
-export const keyboardEntryData = (staves: readonly StaffPosition[]): Uint8Array =>
-  new TextEncoder().encode(JSON.stringify({ keyboards: staves }));
-
 /** The staves an archive entry lists (nothing for text that is not one). */
 export function parseKeyboardEntry(data: Uint8Array): StaffPosition[] {
   try {
@@ -76,22 +72,37 @@ export function restoreKeyboardStaves(score: Score, staves: readonly StaffPositi
 }
 
 /**
- * Turns back the keyboard staves a Smart Beat file lists (see above); false when the file is
- * another one's or lists none. The entry is stored, not deflated, so this needs no inflating.
+ * The data of the Smart Beat entry of a `.gp` archive (keyboard staves, and the notation signs of
+ * `notation-entry.ts`); null for a file without one. The entry is stored, not deflated, so this
+ * needs no inflating.
  */
-export function restoreKeyboardsOfFile(score: Score, bytes: Uint8Array): boolean {
+export function smartBeatEntryOf(bytes: Uint8Array): Uint8Array | null {
   // A zip archive starts with "PK".
-  if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) return false;
+  if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) return null;
   try {
     const entry = listZip(bytes).find((e) => e.name === KEYBOARD_ENTRY && e.method === 0);
-    if (!entry) return false;
+    if (!entry) return null;
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const start =
       entry.offset +
       30 +
       view.getUint16(entry.offset + 26, true) +
       view.getUint16(entry.offset + 28, true);
-    const staves = parseKeyboardEntry(bytes.subarray(start, start + entry.size));
+    return bytes.subarray(start, start + entry.size);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Turns back the keyboard staves a Smart Beat file lists (see above); false when the file is
+ * another one's or lists none.
+ */
+export function restoreKeyboardsOfFile(score: Score, bytes: Uint8Array): boolean {
+  const data = smartBeatEntryOf(bytes);
+  if (!data) return false;
+  try {
+    const staves = parseKeyboardEntry(data);
     restoreKeyboardStaves(score, staves);
     return staves.length > 0;
   } catch {

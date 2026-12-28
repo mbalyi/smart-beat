@@ -11,6 +11,7 @@ import { writeMidi } from "@/lib/export/midi";
 import { writeMusicXml } from "@/lib/export/musicxml";
 import { writeMscx, writeMscz } from "@/lib/export/musescore";
 import { writeMxl } from "@/lib/export/mxl";
+import { signWarnings, type NotationSign } from "@/lib/export/notation-signs";
 import type { Score } from "@/lib/score/model";
 import type { MixerSettings } from "@/lib/tauri";
 import { withoutDrumTabs } from "@/lib/score/drum-tab";
@@ -132,7 +133,33 @@ export function exportScore(
   return withoutDrumTabs(score, () => buildFile(score, format, mix));
 }
 
+/** The notation signs a format leaves out, and what the format is called in the warnings. */
+const LACKING: Partial<Record<ExportFormat, { product: string; signs: NotationSign[] }>> = (() => {
+  const gp5: NotationSign[] = ["ornaments", "clefs", "dashedBarlines", "barRepeats", "slurs"];
+  // Guitar Pro 5 has stem directions; Guitar Pro 3 and 4 do not.
+  const gp4: NotationSign[] = [...gp5, "stemDirections"];
+  const museScore: NotationSign[] = [...gp4, "doubleBarlines"];
+  const musicXml: NotationSign[] = gp4;
+  return {
+    gp5: { product: "Guitar Pro 5", signs: gp5 },
+    gp4: { product: "Guitar Pro 4", signs: gp4 },
+    gp3: { product: "Guitar Pro 3", signs: gp4 },
+    mscz: { product: "MuseScore", signs: museScore },
+    mscx: { product: "MuseScore", signs: museScore },
+    musicxml: { product: "MusicXML export", signs: musicXml },
+    mxl: { product: "MusicXML export", signs: musicXml },
+  };
+})();
+
 function buildFile(score: Score, format: ExportFormat, mix: MixerSettings | null): ExportResult {
+  const result = writeFile(score, format, mix);
+  const lacking = LACKING[format];
+  if (!lacking) return result;
+  const extra = signWarnings(score, lacking.product, lacking.signs);
+  return extra.length === 0 ? result : { ...result, warnings: [...result.warnings, ...extra] };
+}
+
+function writeFile(score: Score, format: ExportFormat, mix: MixerSettings | null): ExportResult {
   return withMix(score, mix, (): ExportResult => {
     switch (format) {
       case "gp":

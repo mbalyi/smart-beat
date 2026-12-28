@@ -80,6 +80,27 @@ export const FEATURE_REGISTRY: readonly FeatureEntry[] = [
     tour: "audio-lanes",
   },
   {
+    id: "blank-continuous-view",
+    title: "Hide every track in the continuous view",
+    summary:
+      "The eye of the last track in the continuous view now works too: the view is left blank (or shows only your audio lanes) and editing stops until you turn a track on again. Tracks you turn on stack in the order you turn them on, playback goes on as usual, the Page layout still shows the selected track, and the blank view is kept when you save and reopen the song.",
+    since: "1.4.0",
+  },
+  {
+    id: "notation-symbols",
+    title: "More notation symbols",
+    summary:
+      "The edit palette has more of the signs of written music. Put mordents and turns on a note next to the trill, change the clef from any bar, end a bar with a double or dashed barline, and repeat the previous bar or two with a bar repeat sign. Slur the selected notes (they play legato), tie a whole chord at once and point stems up or down. Each one can be undone and stays in the .gp file; a format that cannot hold a sign says so when you save.",
+    since: "1.4.0",
+  },
+  {
+    id: "all-tracks-clipboard",
+    title: "Copy, cut and delete on all tracks",
+    summary:
+      "Right-click a selection for Copy all tracks, Cut all tracks and Delete all tracks: the same stretch of time on every track at once, hidden and drum tracks and both voices included. Paste puts each track's music back on its own track and adds bars at the end when needed; Cut and Delete leave rests, so every bar keeps its length, and one undo takes it back. Plain Copy, Cut and Delete still work on the one track.",
+    since: "1.4.0",
+  },
+  {
     id: "hybrid-lanes",
     title: "Audio tracks play with the SoundFonts",
     summary:

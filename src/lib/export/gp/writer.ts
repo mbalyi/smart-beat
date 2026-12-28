@@ -8,7 +8,7 @@
  * branches on `version`. The older ones cannot hold everything Smart Beat can:
  * what a format leaves out is reported in `warnings`.
  */
-import { model } from "@coderline/alphatab";
+import { model, rendering } from "@coderline/alphatab";
 
 import { ByteWriter } from "@/lib/export/gp/bytes";
 import { DRUM_TAB_STRINGS, placeDrums } from "@/lib/score/drum-tab";
@@ -195,6 +195,13 @@ function planTrack(track: Track, warnings: Warnings, product: string): TrackPlan
 }
 
 const durationCode = (duration: model.Duration) => Math.round(Math.log2(duration)) - 2;
+
+/** Guitar Pro 5's beat flags for a stem pointed down (0x02) or up (0x08); 0 for automatic. */
+function stemFlags(beat: Beat): number {
+  if (beat.preferredBeamDirection === rendering.BeamDirection.Down) return 0x02;
+  if (beat.preferredBeamDirection === rendering.BeamDirection.Up) return 0x08;
+  return 0;
+}
 
 const dynamicCode = (dynamics: model.DynamicValue) =>
   dynamics >= DynamicValue.PPP && dynamics <= DynamicValue.FFF ? dynamics + 1 : 6;
@@ -742,7 +749,8 @@ class GpWriter {
     ordered.forEach((placed, i) => {
       this.writeNote(plan, placed, i === 0 ? graceBeat : null, i === 0 ? beat : null);
     });
-    if (this.version >= 5) out.i16(0); // beam and ottava flags
+    // Beam and ottava flags; of them, only the stem direction is written (#273).
+    if (this.version >= 5) out.i16(stemFlags(beat));
   }
 
   /** Where each note of a beat goes in the file: string index 0 = highest string. */

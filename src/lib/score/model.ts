@@ -105,7 +105,23 @@ export function refinish(score: Score): void {
   });
 
   score.finish((finishSettings ??= new Settings()));
+  dropOpenSlurs(score);
   for (const track of score.tracks) reflowLyrics(track);
+}
+
+/**
+ * A legato slur (#273) needs a beat to end on: alphaTab draws it to the next beat and fails
+ * without one, so a slur left open (its last notes deleted) is taken off, as alphaTab does with a
+ * hammer-on that has no next note.
+ */
+function dropOpenSlurs(score: Score) {
+  for (const track of score.tracks)
+    for (const staff of track.staves)
+      for (const bar of staff.bars)
+        for (const voice of bar.voices)
+          for (const beat of voice.beats) {
+            if (beat.isLegatoOrigin && !beat.nextBeat) beat.isLegatoOrigin = false;
+          }
 }
 
 /** Everything a bar's content consists of: for snapshots before and after an edit. */

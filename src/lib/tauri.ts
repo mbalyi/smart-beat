@@ -1065,6 +1065,27 @@ export async function clearRecentFiles(): Promise<string[]> {
   return invoke<string[]>("clear_recent_files");
 }
 
+/** Sent by the core when the user asks to quit (mirrors `QUIT_REQUESTED_EVENT` in `quit_guard.rs`). */
+export const QUIT_REQUESTED_EVENT = "app://quit-requested";
+
+/**
+ * Subscribes to quit requests (File › Quit, Cmd+Q, the window's close button, Quit in the Dock;
+ * #280) and arms the core's guard, so from now on each of them waits for {@link confirmQuit}.
+ * Resolves to an unsubscribe function.
+ */
+export async function onQuitRequested(handler: () => void): Promise<UnlistenFn> {
+  if (!isTauri()) return () => {};
+  const stop = await listen(QUIT_REQUESTED_EVENT, () => handler());
+  await invoke("arm_quit_guard");
+  return stop;
+}
+
+/** The unsaved tabs are settled: the app quits now. */
+export const confirmQuit = () => call<void>("confirm_quit");
+
+/** The next quit passes without asking (the restart after an update). */
+export const allowQuit = () => call<void>("allow_quit");
+
 /** Subscribes to File › Open Recent clicks. Resolves to an unsubscribe function. */
 export async function onOpenRecent(handler: (path: string) => void): Promise<UnlistenFn> {
   if (!isTauri()) return () => {};

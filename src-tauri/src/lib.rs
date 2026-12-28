@@ -26,6 +26,7 @@ pub mod practice;
 pub mod practice_network;
 pub mod practice_signal;
 pub mod project;
+pub mod quit_guard;
 pub mod recent;
 pub mod recording;
 pub mod samples;
@@ -55,6 +56,7 @@ pub fn setup<R: Runtime>(builder: Builder<R>) -> Builder<R> {
     builder
         .plugin(tauri_plugin_dialog::init())
         .manage(zoom::ZoomState::default())
+        .manage(quit_guard::QuitGuard::default())
         .manage(menu_state::MenuStateStore::default())
         .manage(transcription::Dropped::default())
         .manage(open_file::PendingOpen::default())
@@ -144,6 +146,13 @@ pub fn setup<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         })
         .on_page_load(startup::on_page_load)
         .on_window_event(|window, event| {
+            // Closing the main window quits: unsaved tabs are asked about first (#280).
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && window.label() == menu::MAIN_WINDOW
+                && quit_guard::on_close_requested(window.app_handle())
+            {
+                api.prevent_close();
+            }
             // Import from Audio reads only files the user dropped (src/transcription.rs).
             if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
                 window.state::<transcription::Dropped>().record(paths);
@@ -157,6 +166,9 @@ pub fn setup<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         })
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
+            quit_guard::arm_quit_guard,
+            quit_guard::allow_quit,
+            quit_guard::confirm_quit,
             commands::menu_shortcuts,
             commands::read_score_file,
             open_file::take_pending_open_files,
@@ -366,7 +378,15 @@ pub fn run() {
         .expect("error while building Smart Beat");
     // Windows and Linux start Smart Beat with the file as an argument.
     open_file::queue_at_launch(app.handle(), open_file::paths_from_args(std::env::args()));
+    // Quit in the Dock asks about unsaved tabs too (macOS; #280).
+    quit_guard::install_system_quit(app.handle());
     app.run(|app, event| {
+        // The last window went, or the system asked: unsaved tabs are asked about first (#280).
+        if let tauri::RunEvent::ExitRequested { code, api, .. } = &event
+            && quit_guard::on_exit_requested(app, *code)
+        {
+            api.prevent_exit();
+        }
         // macOS: Finder double-click or "Open With", also while the app is already running.
         #[cfg(target_os = "macos")]
         if let tauri::RunEvent::Opened { urls } = &event {

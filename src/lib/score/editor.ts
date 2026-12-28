@@ -15,10 +15,12 @@ import { model } from "@coderline/alphatab";
 
 import {
   sharedClipboard,
+  type AllTracksClip,
   type ClipboardContent,
   type CopiedBeat,
   type EditorClipboard,
 } from "@/lib/score/clipboard";
+import { beatsInWindow, beatStart, spanWindows, writeWindow } from "@/lib/score/all-tracks";
 import {
   beatTicks,
   fillDurations,
@@ -78,9 +80,33 @@ import {
 import { DRUM_MIDI_MAP, drumNumberName } from "@/lib/score/drum-map";
 import { NO_VALUE } from "@/lib/score/no-value";
 import { MAX_REPEAT_COUNT } from "@/lib/score/structure";
+import {
+  applyBarline,
+  applyBarRepeat,
+  applyClef,
+  applySlur,
+  inSlur,
+  removeSlurs,
+  slurOf,
+  STEM_VALUES,
+  tieTarget,
+  type StemDirection,
+  barHasMusic,
+  barlineOf,
+  barRepeatBars,
+  barRepeatGroup,
+  barRepeatOf,
+  BARLINES,
+  clefBefore,
+  clefName,
+  clefRange,
+  hasClef,
+  removeBarRepeat,
+  type BarlineStyle,
+} from "@/lib/score/notation";
 import { drumIdOf, drumValueFor, kitIndexOf } from "@/lib/score/drum-kit";
 import { DRUM_TAB_LINES, drumLine, setDrumLine } from "@/lib/score/drum-lines";
-import { drumTabString, placeDrums } from "@/lib/score/drum-tab";
+import { drumTabString, placeDrums, realStaves } from "@/lib/score/drum-tab";
 import {
   durationTicks,
   MAX_FRET,
@@ -1149,6 +1175,9 @@ export class ScoreEditor {
    */
   blocked: (() => boolean) | null = null;
 
+  /** Set by the app to show a notice the player should not miss (a toast), e.g. #278's skipped tracks. */
+  notice: ((message: string) => void) | null = null;
+
   /**
    * Runs an edit as one undo step: records `targets` before and after,
    * re-finishes the model and notifies listeners.
@@ -1292,9 +1321,9 @@ export class ScoreEditor {
   }
 
   /** Snapshot targets: the cursor's bar, or the whole staff when voices must be added. */
-  private cursorTargets = () =>
+  private cursorTargets = (): Iterable<object> =>
     this._cursor.voice < this.bar().voices.length
-      ? barContent(this.bar())
+      ? [...barContent(this.bar()), ...this.barRepeatPartners()]
       : staffContent(this.staff);
 
   /**
@@ -1310,9 +1339,13 @@ export class ScoreEditor {
     return bars.flatMap((bar) => [...barContent(this.bar(bar))]);
   };
 
-  /** The beat under the cursor, creating voice 2 if needed (call inside an edit). */
+  /**
+   * The beat under the cursor, creating voice 2 if needed (call inside an edit). Writing into a
+   * bar with a repeat sign takes the sign off (#272).
+   */
   private writableBeat(): Beat {
     ensureVoices(this.staff, this._cursor.voice + 1);
+    this.clearBarRepeatAtCursor();
     return this.beatAt()!;
   }
 
@@ -2319,6 +2352,314 @@ export class ScoreEditor {
     );
   }
 
+  // --- Clefs, barlines and bar repeat signs (#272) ---------------------------------------------
+
+  /** The bars a bar level sign applies to: the selected bars, or the cursor's bar. */
+  private selectedBarRange(): [number, number] {
+    if (!this._selection) return [this._cursor.bar, this._cursor.bar];
+    const [start, end] = selectionRange(this._selection);
+    return [start.bar, end.bar];
+  }
+
+  private barIndexes([from, to]: [number, number]): number[] {
+    return Array.from({ length: to - from + 1 }, (_, i) => from + i);
+  }
+
+  /** Whether the selected bars (or the cursor's) of this track have the clef. */
+  clefState(clef: model.Clef, ottava: model.Ottavia): ToggleState {
+    const bars = this.barIndexes(this.selectedBarRange()).map((i) => this.staff.bars[i]);
+    return stateOf(bars.map((bar) => !!bar && hasClef(bar, clef, ottava)));
+  }
+
+  /**
+   * Writes a clef on this track from the cursor's bar to the next clef change (or on the selected
+   * bars). Pressed again where it is already, the clef is taken off: the bars go back to the clef
+   * before them. One undo step.
+   */
+  setClef(clef: model.Clef, ottava: model.Ottavia) {
+    if (this.kind === "drums") return this.refuse("Clefs can't be changed on drum tracks");
+    const staff = this.staff;
+    const [first, last] = this.selectedBarRange();
+    const range = clefRange(staff, first, this._selection ? last : undefined);
+    const off = this.clefState(clef, ottava) === "on";
+    const next = off ? clefBefore(staff, range[0]) : { clef, ottava };
+    if (this.barIndexes(range).every((i) => hasClef(staff.bars[i]!, next.clef, next.ottava))) {
+      return this.refuse(`Already a ${clefName(clef, ottava)}`);
+    }
+    const name = clefName(next.clef, next.ottava);
+    this.run(
+      off ? "Remove clef" : "Change clef",
+      () => this.barIndexes(range).flatMap((i) => [...barContent(staff.bars[i]!)]),
+      () => applyClef(staff, range, next.clef, next.ottava),
+      range[0] === range[1]
+        ? `Bar ${range[0] + 1}: ${name}`
+        : `Bars ${range[0] + 1}–${range[1] + 1}: ${name}`,
+    );
+  }
+
+  /** Whether the selected bars (or the cursor's) end with a barline of `style`. */
+  barlineState(style: BarlineStyle): ToggleState {
+    return stateOf(
+      this.barIndexes(this.selectedBarRange()).map((i) => barlineOf(this.score, i) === style),
+    );
+  }
+
+  /**
+   * Ends the cursor's bar (or every selected bar) with a barline of `style`, on all tracks.
+   * Pressed again where it is already, the bars end with a normal barline. One undo step.
+   */
+  setBarline(style: BarlineStyle) {
+    const range = this.selectedBarRange();
+    const next = style !== "normal" && this.barlineState(style) === "on" ? "normal" : style;
+    const bars = this.barIndexes(range);
+    if (bars.every((i) => barlineOf(this.score, i) === next)) return;
+    const label = BARLINES.find((b) => b.style === next)!.label;
+    this.run(
+      next === "normal" ? "Remove barline" : "Change barline",
+      () => masterBarContent(this.score, range[0], range[1]),
+      () => {
+        for (const i of bars) applyBarline(this.score, i, next);
+      },
+      bars.length === 1 ? `${label} after bar ${range[0] + 1}` : `${label}s`,
+    );
+  }
+
+  /** The bars a "repeat the previous `count` bars" sign goes on: one or two per selected bar. */
+  private barRepeatTargets(count: 1 | 2): number[] | null {
+    const [from, to] = this.selectedBarRange();
+    if (count === 1) {
+      const bars = this.barIndexes([from, to]);
+      return bars.every((i) => barRepeatBars(this.staff, i, 1)) ? bars : null;
+    }
+    const bars: number[] = [];
+    for (let i = from; i === from || i + 1 <= to; i += 2) {
+      const pair = barRepeatBars(this.staff, i, 2);
+      if (!pair) return bars.length > 0 ? bars : null;
+      bars.push(...pair);
+    }
+    return bars;
+  }
+
+  /** Whether a bar repeat sign of `count` bars is on the selected bars (or the cursor's). */
+  barRepeatState(count: 1 | 2): ToggleState {
+    const bars = this.barIndexes(this.selectedBarRange()).map((i) => this.staff.bars[i]);
+    return stateOf(bars.map((bar) => barRepeatOf(bar) === count));
+  }
+
+  /** Whether there are enough bars before the cursor's bar for the sign (and a next one for two). */
+  canRepeatBars(count: 1 | 2): boolean {
+    return this.barRepeatState(count) === "on" || this.barRepeatTargets(count) !== null;
+  }
+
+  /** Whether putting the sign there would replace notes (the palette asks first). */
+  barRepeatReplacesMusic(count: 1 | 2): boolean {
+    if (this.barRepeatState(count) === "on") return false;
+    const bars = this.barRepeatTargets(count) ?? [];
+    return bars.some((i) => barHasMusic(this.staff.bars[i]!));
+  }
+
+  /**
+   * Puts a "repeat the previous bar" (or "previous two bars") sign on the cursor's bar or the
+   * selected bars of this track, replacing their music; playback repeats the bars before it.
+   * Pressed again where the sign is, takes it off. One undo step.
+   */
+  setBarRepeat(count: 1 | 2) {
+    const staff = this.staff;
+    if (this.barRepeatState(count) === "on") {
+      const bars = [
+        ...new Set(
+          this.barIndexes(this.selectedBarRange()).flatMap((i) => barRepeatGroup(staff, i)),
+        ),
+      ];
+      this.run(
+        "Remove bar repeat",
+        () => bars.flatMap((i) => [...barContent(staff.bars[i]!)]),
+        () => removeBarRepeat(staff, bars),
+        "Bar repeat removed",
+      );
+      return;
+    }
+    const bars = this.barRepeatTargets(count);
+    if (!bars) {
+      return this.refuse(
+        count === 1
+          ? "A bar repeat needs a bar before it"
+          : "A two-bar repeat needs two bars before it and one after",
+      );
+    }
+    // Signs already there that share a bar with the new ones go as a whole.
+    const touched = [...new Set([...bars, ...bars.flatMap((i) => barRepeatGroup(staff, i))])];
+    this._selection = null;
+    this.run(
+      "Add bar repeat",
+      () => touched.flatMap((i) => [...barContent(staff.bars[i]!)]),
+      () => {
+        removeBarRepeat(staff, touched);
+        applyBarRepeat(staff, bars, count);
+        this._cursor.beat = 0;
+      },
+      count === 1 ? "Repeat the previous bar" : "Repeat the previous two bars",
+    );
+  }
+
+  /** The other bar of a two-bar repeat sign at the cursor (its sign goes when this bar is edited). */
+  private barRepeatPartners(): object[] {
+    const index = this._cursor.bar;
+    return barRepeatGroup(this.staff, index)
+      .filter((i) => i !== index)
+      .map((i) => this.staff.bars[i]!);
+  }
+
+  /** Inside an edit: writing into a bar with a repeat sign takes the sign off. */
+  private clearBarRepeatAtCursor() {
+    const group = barRepeatGroup(this.staff, this._cursor.bar);
+    if (group.length > 0) removeBarRepeat(this.staff, group);
+  }
+
+  // --- Slurs, chord ties and stems (#273) ------------------------------------------------------
+
+  /** The beats with notes a slur, chord tie or stem applies to: the selection, or the cursor's. */
+  private writtenBeats(): Beat[] {
+    const beats = this._selection ? this.selectedBeats() : [this.beatAt()];
+    return beats.filter((b): b is Beat => !!b && !isPlaceholder(b) && b.notes.length > 0);
+  }
+
+  /** Every bar's content (of this track) that holds one of `beats`, for an undo step. */
+  private barsOf(beats: readonly Beat[]): object[] {
+    const bars = [...new Set(beats.map((beat) => beat.voice.bar))];
+    return bars.flatMap((bar) => [...barContent(bar)]);
+  }
+
+  /** Whether the selected notes (or the cursor's) are under a slur. */
+  get slurState(): ToggleState {
+    return stateOf(this.writtenBeats().map(inSlur));
+  }
+
+  /**
+   * Slurs the selected notes (from the first to the last), or the cursor's note to the next one;
+   * they play legato. Pressed on notes under a slur, takes the slur off. One undo step.
+   */
+  toggleSlur() {
+    if (this.kind === "drums") return this.refuse("Slurs are not available on drum tracks");
+    const beats = this.writtenBeats();
+    if (beats.length === 0) return this.refuse("No note at the cursor");
+    if (this.slurState === "on") {
+      const slurred = beats.flatMap(slurOf);
+      this.run(
+        "Remove slur",
+        () => this.barsOf(slurred),
+        () => removeSlurs(beats),
+        "Slur off",
+      );
+      return;
+    }
+    // From the first note to the last: rests in between are under the slur too.
+    let span: Beat[];
+    if (this._selection) {
+      const selected = this.selectedBeats();
+      span = selected.slice(selected.indexOf(beats[0]!), selected.indexOf(beats.at(-1)!) + 1);
+    } else {
+      const next = beats[0]!.nextBeat;
+      span = next && !next.isRest ? [beats[0]!, next] : [];
+    }
+    if (span.length < 2) return this.refuse("A slur needs a next note");
+    this.run(
+      "Add slur",
+      () => this.barsOf(span),
+      () => applySlur(span),
+      "Slur",
+    );
+  }
+
+  /** The beats a chord tie goes on: the selected beats, or the cursor's (an empty one too). */
+  private tieChordBeats(): Beat[] {
+    const beats = this._selection ? this.selectedBeats() : [this.beatAt()];
+    return beats.filter((b): b is Beat => !!b);
+  }
+
+  /** Whether every note of the selected beats (or the cursor's) is tied to the one before. */
+  get tieChordState(): ToggleState {
+    return stateOf(
+      this.tieChordBeats()
+        .filter((b) => !isPlaceholder(b) && b.notes.length > 0)
+        .map((b) => b.notes.every((n) => n.isTieDestination)),
+    );
+  }
+
+  /**
+   * Ties every note of the cursor's beat (or of each selected beat) to the matching note of the
+   * beat before (same string, or same pitch), adding the notes that are missing. Pressed where the
+   * whole chord is tied, unties it. One undo step.
+   */
+  toggleTieChord() {
+    if (this.kind === "drums") return this.refuse("Ties are not available on drum tracks");
+    const targets = this._selection ? this.selectionTargets : this.cursorTargets;
+    if (this.tieChordState === "on") {
+      this.run(
+        "Untie chord",
+        targets,
+        () => {
+          for (const beat of this.tieChordBeats()) {
+            for (const note of beat.notes) note.isTieDestination = false;
+          }
+        },
+        "Chord untied",
+      );
+      return;
+    }
+    const tieable = this.tieChordBeats().some((b) => (b.previousBeat?.notes.length ?? 0) > 0);
+    if (!tieable) return this.refuse("No notes before to tie to");
+    this.run(
+      "Tie chord",
+      targets,
+      () => {
+        const beats = this._selection ? this.selectedBeats() : [this.writableBeat()];
+        // In order: a beat ties to the beat before as it is after its own ties.
+        for (const beat of beats) {
+          const origins = beat.previousBeat?.notes ?? [];
+          if (origins.length === 0) continue;
+          this.prepareForNote(beat);
+          for (const origin of origins) {
+            const target = tieTarget(beat, origin);
+            if (target) {
+              target.isTieDestination = true;
+            } else if (!beat.notes.some((n) => n.isStringed && n.string === origin.string)) {
+              const tied = cloneNote(origin);
+              tied.isTieDestination = true;
+              beat.addNote(tied);
+            }
+          }
+        }
+      },
+      "Chord tied",
+    );
+  }
+
+  /** Whether the stems of the selected beats (or the cursor's) point that way. */
+  stemState(direction: StemDirection): ToggleState {
+    const value = STEM_VALUES[direction];
+    return stateOf(this.effectBeats().map((b) => b.preferredBeamDirection === value));
+  }
+
+  /**
+   * Points the stems of the cursor's beat (or the selected beats) up or down. Pressed where they
+   * already point that way, the stems go back to automatic. One undo step.
+   */
+  setStemDirection(direction: StemDirection) {
+    const beats = this.effectBeats();
+    if (beats.length === 0) return this.refuse("No notes on this beat");
+    const automatic = this.stemState(direction) === "on";
+    const value = automatic ? null : STEM_VALUES[direction];
+    this.run(
+      automatic ? "Automatic stems" : direction === "up" ? "Stems up" : "Stems down",
+      this.effectTargets,
+      () => {
+        for (const beat of this.effectBeats()) beat.preferredBeamDirection = value;
+      },
+      automatic ? "Automatic stem direction" : direction === "up" ? "Stem up" : "Stem down",
+    );
+  }
+
   /** Bends the cursor's note (or every selected note); null removes the bend. */
   setBend(points: readonly CurvePoint[] | null) {
     if (this.kind !== "stringed") return this.refuse("Bends are only available on tab tracks");
@@ -2480,6 +2821,10 @@ export class ScoreEditor {
   paste() {
     const clipboard = this.clipboard;
     if (!clipboard) return;
+    if (clipboard.allTracks) {
+      this.pasteAllTracks(clipboard.allTracks);
+      return;
+    }
     if (this._selection) {
       this.pasteOverSelection(clipboard, this._selection);
       return;
@@ -2551,6 +2896,195 @@ export class ScoreEditor {
       `Pasted ${count} ${count === 1 ? "beat" : "beats"} over the selection` +
         (added > 0 ? `, added ${added} ${added === 1 ? "bar" : "bars"}` : ""),
     );
+  }
+
+  // --- All tracks (#278) ------------------------------------------------------
+
+  /**
+   * The time span of the selection (or of the cursor's beat), measured on this track and voice:
+   * the bars it covers and the part of each, in ticks, that every track is cut at.
+   */
+  private allTracksSpan(): { bar: number; windows: ReturnType<typeof spanWindows> } | null {
+    const [start, end] = this._selection
+      ? selectionRange(this._selection)
+      : [this._cursor, this._cursor];
+    const voice = (bar: number) => this.staff.bars[bar]?.voices[this._cursor.voice];
+    const first = voice(start.bar);
+    const last = voice(end.bar);
+    if (!first || !last) return null;
+    const endBeat = last.beats[end.beat];
+    const endTick =
+      !endBeat || endBeat.isEmpty ? Infinity : beatStart(last, end.beat) + beatTicks(endBeat);
+    return {
+      bar: start.bar,
+      windows: spanWindows(start.bar, beatStart(first, start.beat), end.bar, endTick),
+    };
+  }
+
+  /** Runs `apply` as if `index` were the edited track (to convert beats for it). */
+  private onTrack<T>(index: number, apply: () => T): T {
+    const saved = this._cursor.track;
+    this._cursor.track = index;
+    try {
+      return apply();
+    } finally {
+      this._cursor.track = saved;
+    }
+  }
+
+  /**
+   * Copies the selected time span of every track (#278), hidden and drum tracks included, both
+   * voices of each. Plain {@link copy} stays the one for this track. Returns whether anything was
+   * copied.
+   */
+  copyAllTracks(record = true): boolean {
+    const span = this.allTracksSpan();
+    if (!span) return false;
+    let count = 0;
+    // Every staff of every track: a grand staff's lower staff too.
+    const tracks = this.score.tracks.flatMap((source, index) =>
+      realStaves(source).map((staff) => ({
+        track: index,
+        staff: source.staves.indexOf(staff),
+        kind: trackKind(source),
+        voices: Array.from({ length: MAX_VOICES }, (_, voice) =>
+          span.windows.map((window, i) =>
+            beatsInWindow(staff.bars[span.bar + i]?.voices[voice], window).map((beat) => {
+              count++;
+              return {
+                beat: cloneBeat(beat),
+                pitches: beat.notes.map(pitchOf),
+                drums: beat.notes.map((note) => (note.isPercussion ? drumIdOf(note) : -1)),
+                track: source,
+              };
+            }),
+          ),
+        ),
+      })),
+    );
+    if (count === 0) return false;
+    const own =
+      tracks.find((part) => part.track === this._cursor.track && part.staff === 0)?.voices[
+        this._cursor.voice
+      ] ?? [];
+    this.sharedClipboard.set({
+      kind: this.kind,
+      bars: own.filter((beats) => beats.length > 0),
+      allTracks: { bar: span.bar, windows: span.windows, tracks },
+    });
+    if (record) track("copy");
+    const bars = span.windows.length;
+    this._message = `Copied ${bars} ${bars === 1 ? "bar" : "bars"} of all ${this.score.tracks.length} tracks`;
+    this.emit("cursor");
+    return true;
+  }
+
+  /** Copies the selected span of every track, then leaves rests there (#278). */
+  cutAllTracks() {
+    if (!this.copyAllTracks(false)) return;
+    track("cut");
+    this.clearAllTracks("Cut all tracks");
+  }
+
+  /** Leaves rests over the selected span of every track (#278); bar timing stays as it was. */
+  deleteAllTracks() {
+    this.clearAllTracks("Delete all tracks");
+  }
+
+  /** Takes the notes out of every beat in the span, on every track and voice, as one undo step. */
+  private clearAllTracks(label: string) {
+    const span = this.allTracksSpan();
+    if (!span) return;
+    const beats = () =>
+      this.score.tracks.flatMap((t) =>
+        realStaves(t).flatMap((staff) =>
+          span.windows.flatMap((window, i) =>
+            (staff.bars[span.bar + i]?.voices ?? []).flatMap((voice) =>
+              beatsInWindow(voice, window),
+            ),
+          ),
+        ),
+      );
+    if (beats().every((beat) => beat.notes.length === 0)) {
+      this.refuse("Nothing to remove on any track there");
+      return;
+    }
+    const last = span.bar + span.windows.length - 1;
+    this.run(
+      label,
+      () => masterBarContent(this.score, span.bar, last),
+      () => {
+        for (const beat of beats()) {
+          for (const note of [...beat.notes]) beat.removeNote(note);
+        }
+        this._cursor.pitch = null;
+      },
+      `${label === "Cut all tracks" ? "Cut" : "Deleted"} the notes of ${this.score.tracks.length} tracks, ` +
+        (span.windows.length === 1 ? `bar ${span.bar + 1}` : `bars ${span.bar + 1}–${last + 1}`),
+    );
+  }
+
+  /**
+   * Pastes an all-tracks clip (#278): each track's music goes back on the track with the same
+   * index, from the bar of the cursor (or the selection's first bar) on, at the same place in the
+   * bar it was copied from. Bars are added at the end of the song when needed. A song with fewer
+   * tracks gets the tracks it has; the notice says how many were skipped.
+   */
+  private pasteAllTracks(clip: AllTracksClip) {
+    const at = this._selection ? selectionRange(this._selection)[0].bar : this._cursor.bar;
+    const count = clip.windows.length;
+    const added = Math.max(0, at + count - this.score.masterBars.length);
+    const staffOf = (part: AllTracksClip["tracks"][number]) =>
+      this.score.tracks[part.track]?.staves[part.staff ?? 0];
+    const parts = clip.tracks.filter((part) => staffOf(part) !== undefined);
+    const copiedTracks = new Set(clip.tracks.map((part) => part.track)).size;
+    const pastedTracks = new Set(parts.map((part) => part.track)).size;
+    const skipped = copiedTracks - pastedTracks;
+    const needsVoice = (part: (typeof parts)[number], voice: number) =>
+      part.voices[voice]?.some((beats) => beats.length > 0) ?? false;
+    const growing = parts
+      .filter((part) => needsVoice(part, 1))
+      .map((part) => staffOf(part)!)
+      .filter((staff) => staff.bars[0]!.voices.length < 2);
+    let pasted = false;
+    this.run(
+      "Paste",
+      () => [
+        ...this.structureTargets(),
+        ...masterBarContent(this.score, at, at + count - 1),
+        ...growing.flatMap((staff) => [...staffContent(staff)]),
+      ],
+      () => {
+        pasted = true;
+        for (let i = 0; i < added; i++) appendMasterBar(this.score);
+        for (const part of parts) {
+          const staff = staffOf(part)!;
+          this.onTrack(part.track, () => {
+            part.voices.forEach((bars, voice) => {
+              if (!needsVoice(part, voice)) return;
+              ensureVoices(staff, voice + 1);
+              bars.forEach((copied, i) => {
+                const target = staff.bars[at + i]?.voices[voice];
+                if (!target) return;
+                const beats = copied.map((c) => this.convertBeat(c, part.kind));
+                writeWindow(target, clip.windows[i]!, beats);
+              });
+            });
+          });
+        }
+        this.placeCursorInBar(at);
+      },
+      `Pasted ${count} ${count === 1 ? "bar" : "bars"} on ${pastedTracks} ${
+        pastedTracks === 1 ? "track" : "tracks"
+      }` + (added > 0 ? `, added ${added} ${added === 1 ? "bar" : "bars"}` : ""),
+    );
+    if (skipped > 0 && pasted) {
+      this.notice?.(
+        `Pasted ${pastedTracks} of ${copiedTracks} tracks: this song has only ${
+          this.score.tracks.length
+        }, so ${skipped} ${skipped === 1 ? "was" : "were"} skipped.`,
+      );
+    }
   }
 
   /** A fresh copy of a copied beat, adapted to this track: tab ↔ staff by pitch, drums only onto drums. */

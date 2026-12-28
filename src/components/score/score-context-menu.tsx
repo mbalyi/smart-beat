@@ -1,10 +1,11 @@
-import { useState, type ReactNode } from "react";
+import { useState, type ComponentType, type ReactNode } from "react";
 import {
   BetweenVerticalEndIcon,
   BetweenVerticalStartIcon,
   ClipboardCopyIcon,
   ClipboardPasteIcon,
   GaugeIcon,
+  LayersIcon,
   PlayIcon,
   PlusIcon,
   Repeat2Icon,
@@ -44,6 +45,10 @@ export interface ScoreMenuActions {
   onCopy: () => void;
   onCut: () => void;
   onDelete: () => void;
+  /** The same over every track, hidden and drum tracks included (#278). */
+  onCopyAllTracks?: () => void;
+  onCutAllTracks?: () => void;
+  onDeleteAllTracks?: () => void;
   onLoopSelection: () => void;
   onPracticeSelection: () => void;
   onPlaySelection: () => void;
@@ -63,6 +68,16 @@ export interface ScoreMenuActions {
   onInsertRest: (where: "before" | "after", beat: Beat | null) => void;
   /** Edit Mode: ends a repeat at the bar that plays `count` times; 0 removes it (#228). */
   onRepeatEnd: (bar: number, count: number) => void;
+}
+
+/** A clipboard icon with a small layers mark: the action works on every track (#278). */
+function AllTracksIcon({ icon: Icon }: { icon: ComponentType<{ className?: string }> }) {
+  return (
+    <span className="relative inline-flex shrink-0" aria-hidden="true">
+      <Icon className="size-4" />
+      <LayersIcon className="absolute -right-1.5 -bottom-1 size-2.5" />
+    </span>
+  );
 }
 
 /** The repeat counts the menu offers; another count in the file is offered too. */
@@ -89,6 +104,7 @@ export function ScoreContextMenu({
   selection = null,
   editing = false,
   canPaste = false,
+  onSelectionMenu,
 }: {
   children: ReactNode;
   /** The bar (0-based) under a point of the window, or null. */
@@ -105,6 +121,8 @@ export function ScoreContextMenu({
   editing?: boolean;
   /** Something is on the clipboard: the bar menu offers to paste it. */
   canPaste?: boolean;
+  /** The menu opened on a selection (for a one-time hint about the all-tracks actions, #278). */
+  onSelectionMenu?: () => void;
 }) {
   const [bar, setBar] = useState<number | null>(null);
   const [beat, setBeat] = useState<Beat | null>(null);
@@ -129,7 +147,11 @@ export function ScoreContextMenu({
   };
 
   return (
-    <ContextMenu>
+    <ContextMenu
+      onOpenChange={(open) => {
+        if (open && selection) onSelectionMenu?.();
+      }}
+    >
       <ContextMenuTrigger
         asChild
         // Which bar was clicked, before the menu opens.
@@ -156,6 +178,23 @@ export function ScoreContextMenu({
               <Trash2Icon />
               Delete
             </ContextMenuItem>
+            {actions.onCopyAllTracks && (
+              <>
+                <ContextMenuSeparator />
+                <ContextMenuItem onSelect={actions.onCopyAllTracks}>
+                  <AllTracksIcon icon={ClipboardCopyIcon} />
+                  Copy all tracks
+                </ContextMenuItem>
+                <ContextMenuItem disabled={!editing} onSelect={actions.onCutAllTracks}>
+                  <AllTracksIcon icon={ScissorsIcon} />
+                  Cut all tracks
+                </ContextMenuItem>
+                <ContextMenuItem disabled={!editing} onSelect={actions.onDeleteAllTracks}>
+                  <AllTracksIcon icon={Trash2Icon} />
+                  Delete all tracks
+                </ContextMenuItem>
+              </>
+            )}
             <ContextMenuSeparator />
             <ContextMenuItem onSelect={actions.onLoopSelection}>
               <Repeat2Icon />

@@ -989,9 +989,10 @@ describe("ScoreWorkspace: settings and the audio lanes in the song file", () => 
     await user.click(screen.getByRole("button", { name: "Visible: Bass" }));
     expect(screen.getByRole("region", { name: "Score: audio lanes" })).toBeInTheDocument();
 
-    // The last lane hidden: the tab comes back, so the view is never empty.
+    // The last lane hidden: no tab comes back, the view is blank and says how to show one (#269).
     await user.click(screen.getByRole("button", { name: "Hide lane Take from under the tabs" }));
-    expect(screen.getByRole("region", { name: /^Score: (?!audio lanes)/ })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Score: no tracks shown" })).toBeInTheDocument();
+    expect(screen.getByTestId("blank-view")).toBeInTheDocument();
   });
 
   it("saves that the tabs are hidden, and opens a song saved so with the lane alone (#231)", async () => {

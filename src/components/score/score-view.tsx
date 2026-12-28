@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode, type Ref } from "react";
-import { LoaderCircleIcon } from "lucide-react";
+import { EyeOffIcon, LoaderCircleIcon } from "lucide-react";
 
 import { PartDropOverlay } from "@/components/score/part-drop-overlay";
 import type { PartHighlight } from "@/lib/score/part-drop-registry";
@@ -194,6 +194,7 @@ export function ScoreView({
   describedBy,
   band,
   tabsHidden = false,
+  emptyState = false,
   partDrop = null,
 }: {
   viewportRef: Ref<HTMLDivElement>;
@@ -221,6 +222,8 @@ export function ScoreView({
    * the lanes, but take no room and are not read.
    */
   tabsHidden?: boolean;
+  /** Every track is hidden and there are no audio lanes: a note says how to show one (#269). */
+  emptyState?: boolean;
   /** Where a transcribed part would land while it is carried over the score (#235). */
   partDrop?: PartHighlight | null;
 }) {
@@ -281,6 +284,21 @@ export function ScoreView({
           </div>
         </div>
       </div>
+      {emptyState && (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4">
+          <div
+            data-testid="blank-view"
+            className="max-w-sm rounded-md border bg-background px-6 py-4 text-center shadow-sm"
+          >
+            <EyeOffIcon className="mx-auto mb-2 size-6 text-muted-foreground" aria-hidden="true" />
+            <p className="font-medium">No track is shown</p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Turn on a track&apos;s eye in the track list to show it here, or add a track with Add
+              track.
+            </p>
+          </div>
+        </div>
+      )}
       {rendering && (
         <p
           role="status"

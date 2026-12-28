@@ -40,8 +40,41 @@ import { SMUFL, type SmuflName } from "@/lib/score/smufl";
 import { inkCentring } from "@/lib/score/smufl-ink";
 import { cn } from "@/lib/utils";
 
-const ICONS: Record<PaletteIconName, LucideIcon> = {
+type IconProps = { className?: string; "aria-hidden"?: boolean | "true" | "false" };
+
+/** A slur (#273): two noteheads under one arc. */
+function SlurIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" {...props}>
+      <path d="M3 9c4-6 14-6 18 0" strokeLinecap="round" />
+      <ellipse cx="6" cy="17" rx="3" ry="2.2" fill="currentColor" stroke="none" />
+      <ellipse cx="18" cy="17" rx="3" ry="2.2" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+/** A tie of the whole chord (#273): three stacked arcs. */
+function TieChordIcon(props: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      {...props}
+    >
+      <path d="M4 6c4 3 12 3 16 0" />
+      <path d="M4 12c4 3 12 3 16 0" />
+      <path d="M4 18c4 3 12 3 16 0" />
+    </svg>
+  );
+}
+
+const ICONS: Record<PaletteIconName, LucideIcon | ((props: IconProps) => ReactNode)> = {
   tie: LinkIcon,
+  slur: SlurIcon,
+  tieChord: TieChordIcon,
   fillRests: AlignJustifyIcon,
   insertBeat: BetweenVerticalStartIcon,
   deleteBeat: Trash2Icon,

@@ -26,6 +26,9 @@ const HOME_CARD: Record<string, HomeCard> = {
   "lane-record": "Audio tracks & editing",
   "lane-band-parity": "Audio tracks & editing",
   "sample-browser": "Audio tracks & editing",
+  "blank-continuous-view": "Open, play and practice",
+  "notation-symbols": "Write tabs and scores",
+  "all-tracks-clipboard": "Write tabs and scores",
   // 1.3
   "hybrid-lanes": "Audio tracks & editing",
   "audio-lanes": "Audio tracks & editing",

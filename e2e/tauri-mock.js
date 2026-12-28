@@ -466,6 +466,7 @@
   };
   /** The last menu state the UI sent (see `update_menu_state` in src-tauri/src/menu_state.rs). */
   window.__menuState = null;
+  window.__quit = { armed: false, allowed: false, confirmed: 0 };
   /** Recently opened songs (see `src-tauri/src/recent.rs`). */
   window.__recent = [];
   /** Songs the system asked to open that the page has not collected (`src-tauri/src/open_file.rs`). */
@@ -688,6 +689,18 @@
       case "plugin:opener|open_url":
       case "plugin:process|restart":
       case "plugin:resources|close":
+        return null;
+      // Quitting asks about unsaved tabs (#280). `window.__quit` records what the UI did:
+      // `armed` once it listens, `confirmed` (how many times) when it lets the app quit.
+      // Tests ask with `window.__emitQuitRequested()`.
+      case "arm_quit_guard":
+        window.__quit.armed = true;
+        return null;
+      case "allow_quit":
+        window.__quit.allowed = true;
+        return null;
+      case "confirm_quit":
+        window.__quit.confirmed += 1;
         return null;
       case "plugin:event|listen": {
         const handlers = listeners.get(args.event) ?? [];
@@ -2014,6 +2027,9 @@
     for (const id of ids) callbacks.get(id)?.({ event, id, payload });
     return ids.length;
   };
+
+  /** Test hook: the core asks before quitting (File › Quit, Cmd+Q, the close button, the Dock). */
+  window.__emitQuitRequested = () => window.__emitTauriEvent("app://quit-requested", null);
 
   /** Test hook: simulate the Rust core forwarding a native menu click. */
   window.__emitMenuAction = (action) => window.__emitTauriEvent("menu-action", action);

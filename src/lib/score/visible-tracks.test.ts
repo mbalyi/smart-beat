@@ -55,10 +55,15 @@ describe("the tracks stacked in the continuous view", () => {
     });
   });
 
-  it("keeps the last track in the view", () => {
-    const { guitar } = load();
+  it("lets the last track go, leaving a blank view that still knows the edited track (#269)", () => {
+    const { guitar, bass } = load();
 
-    expect(toggleInStack([guitar], guitar, guitar)).toEqual({ stack: [guitar], active: guitar });
+    expect(toggleInStack([guitar], guitar, guitar)).toEqual({ stack: [], active: guitar });
+    // Edited elsewhere, the last stacked track hidden: the edited one is still remembered.
+    expect(toggleInStack([bass], bass, guitar)).toEqual({ stack: [], active: guitar });
+    // Tracks turned on afterwards stack in the order they were turned on.
+    const first = toggleInStack([], bass, guitar);
+    expect(toggleInStack(first.stack, guitar, guitar).stack).toEqual([bass, guitar]);
   });
 
   it("adds a track chosen for editing at the bottom instead of swapping it in", () => {

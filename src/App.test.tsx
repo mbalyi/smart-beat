@@ -21,6 +21,7 @@ import {
   emitFileDrag,
   emitMenuAction,
   emitOpenRecent,
+  emitQuitRequested,
   emitStemBundleOpened,
   mockTauri,
   STEM_SONG,
@@ -826,6 +827,124 @@ describe("App", () => {
     });
   });
 
+  describe("closing and quitting with unsaved changes (#280)", () => {
+    /** Opens the song file and edits it, or (without a file) a new song. */
+    async function editSong(user: ReturnType<typeof renderWithProviders>["user"], withFile = true) {
+      if (withFile) {
+        backend.files.set(SONG, fixtureBytes("practice-song.gp"));
+        backend.dialogResult = SONG;
+        await menu("open");
+        await screen.findByRole("heading", { level: 1, name: "Practice Song" });
+        await menu("toggle-edit-mode");
+      } else await menu("new-song");
+      await screen.findByRole("toolbar", { name: "Edit" });
+      const score = screen.getByRole("region", { name: /^Score:/ });
+      await waitFor(() => expect(score).toHaveFocus());
+      await user.keyboard("5");
+      await screen.findByText("Edited");
+    }
+    const confirmed = (calls: { cmd: string }[]) =>
+      calls.filter((c) => c.cmd === "confirm_quit").length;
+    const quit = () => act(() => emitQuitRequested());
+
+    it("arms the quit guard once it listens", async () => {
+      const { calls } = await renderApp();
+      expect(calls.some((c) => c.cmd === "arm_quit_guard")).toBe(true);
+    });
+
+    it("quits at once when nothing is unsaved", async () => {
+      const { calls } = await renderApp();
+      await quit();
+      await waitFor(() => expect(confirmed(calls)).toBe(1));
+      expect(screen.queryByRole("dialog", { name: "Unsaved changes" })).not.toBeInTheDocument();
+    });
+
+    it("Close › Save saves the tab, then closes it", async () => {
+      const { user } = await renderApp();
+      await editSong(user);
+      await user.click(screen.getByRole("button", { name: "Close Practice Song" }));
+      const ask = await screen.findByRole("alertdialog", {
+        name: "Save your changes to “Practice Song”?",
+      });
+      await user.click(within(ask).getByRole("button", { name: "Save" }));
+      expect(await screen.findByRole("button", { name: "Open a tab" })).toBeInTheDocument();
+      expect(backend.written.has(SONG)).toBe(true);
+    });
+
+    it("Close › Save on a new song keeps the tab open when Save As is cancelled", async () => {
+      const { user, calls } = await renderApp();
+      await editSong(user, false);
+      backend.saveResult = null; // the user cancels Save As
+      await user.click(screen.getByRole("button", { name: "Close Untitled" }));
+      const ask = await screen.findByRole("alertdialog");
+      await user.click(within(ask).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(calls.some((c) => c.cmd === "plugin:dialog|save")).toBe(true));
+      await new Promise((r) => setTimeout(r, 300));
+      expect(openTabs()).toHaveLength(1);
+      expect(screen.getByText("Edited")).toBeInTheDocument();
+    });
+
+    it("lists the unsaved tabs; Cancel keeps the app open", async () => {
+      const { user, calls } = await renderApp();
+      await editSong(user);
+      await quit();
+      const dialog = await screen.findByRole("dialog", { name: "Unsaved changes" });
+      expect(within(dialog).getByRole("listitem")).toHaveTextContent("Practice Song");
+      await expectNoA11yViolations();
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: "Unsaved changes" })).not.toBeInTheDocument(),
+      );
+      expect(confirmed(calls)).toBe(0);
+      expect(screen.getByText("Edited")).toBeInTheDocument();
+    });
+
+    it("Discard all quits without saving", async () => {
+      const { user, calls } = await renderApp();
+      await editSong(user);
+      await quit();
+      const dialog = await screen.findByRole("dialog", { name: "Unsaved changes" });
+      await user.click(within(dialog).getByRole("button", { name: "Discard" }));
+      await waitFor(() => expect(confirmed(calls)).toBe(1));
+      expect(backend.written.has(SONG)).toBe(false);
+    });
+
+    it("Save all saves each tab, then quits", async () => {
+      const { user, calls } = await renderApp();
+      await editSong(user);
+      await quit();
+      const dialog = await screen.findByRole("dialog", { name: "Unsaved changes" });
+      await user.click(within(dialog).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(confirmed(calls)).toBe(1));
+      expect(backend.written.has(SONG)).toBe(true);
+    });
+
+    it("a cancelled Save As keeps the app open", async () => {
+      const { user, calls } = await renderApp();
+      await editSong(user, false);
+      backend.saveResult = null; // the user cancels Save As
+      await quit();
+      const dialog = await screen.findByRole("dialog", { name: "Unsaved changes" });
+      await user.click(within(dialog).getByRole("button", { name: "Save “Untitled”" }));
+      await waitFor(() => expect(calls.some((c) => c.cmd === "plugin:dialog|save")).toBe(true));
+      await new Promise((r) => setTimeout(r, 300));
+      expect(confirmed(calls)).toBe(0);
+      expect(openTabs()).toHaveLength(1);
+      expect(screen.getByText("Edited")).toBeInTheDocument();
+    });
+
+    it("Discard on one tab closes it; the last one settled quits", async () => {
+      const { user, calls } = await renderApp();
+      await editSong(user, false);
+      await quit();
+      const dialog = await screen.findByRole("dialog", { name: "Unsaved changes" });
+      await user.click(
+        within(dialog).getByRole("button", { name: "Discard the changes to “Untitled”" }),
+      );
+      await waitFor(() => expect(confirmed(calls)).toBe(1));
+    });
+  });
+
   it("opening a file that is already open shows its tab, also from the start screen", async () => {
     const { user } = await renderApp();
     backend.files.set(SONG, fixtureBytes("practice-song.gp"));
@@ -902,17 +1021,19 @@ describe("App", () => {
 
     await user.click(screen.getByRole("button", { name: "Close Untitled" }));
     const confirm = await screen.findByRole("alertdialog", {
-      name: "Discard your changes to “Untitled”?",
+      name: "Save your changes to “Untitled”?",
     });
-    expect(confirm).toHaveTextContent("Your unsaved changes will be lost");
+    expect(confirm).toHaveTextContent("The tab has unsaved changes, audio tracks included.");
+    // Save is the default; Cancel keeps the tab as it is.
+    expect(within(confirm).getByRole("button", { name: "Save" })).toHaveFocus();
     await expectNoA11yViolations();
-    await user.click(within(confirm).getByRole("button", { name: "Keep editing" }));
+    await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
     expect(openTabs()).toHaveLength(2);
 
     await user.click(screen.getByRole("button", { name: "Close Untitled" }));
     await user.click(
       within(await screen.findByRole("alertdialog")).getByRole("button", {
-        name: "Discard changes",
+        name: "Discard",
       }),
     );
     expect(openTabs()).toHaveLength(1);

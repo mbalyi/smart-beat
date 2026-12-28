@@ -832,17 +832,50 @@ describe("TrackList", () => {
       expect(actions.onToggleVisible).toHaveBeenCalledWith(0);
     });
 
-    it("keeps the last track in the view", () => {
-      setup({ stack: { indexes: [0], stacking: true }, actions: stackActions() });
+    it("lets the last track go without audio lanes: the view is blank (#269)", async () => {
+      const actions = stackActions();
+      const { user } = setup({ stack: { indexes: [0], stacking: true }, actions });
 
       const guitar = screen.getByRole("button", { name: "Visible: Guitar" });
-      expect(guitar).toBeDisabled();
+      expect(guitar).toBeEnabled();
+      await user.hover(guitar);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        "Hide the tab, the view is blank (editing stops)",
+      );
+      await user.unhover(guitar);
+
+      await user.click(guitar);
+
+      expect(actions.onToggleVisible).toHaveBeenCalledWith(0);
     });
 
-    it("lets the last track go while audio lanes are in the view (#231)", () => {
-      setup({ stack: { indexes: [0], stacking: true, hasBand: true }, actions: stackActions() });
+    it("lets the last track go while audio lanes are in the view (#231)", async () => {
+      const { user } = setup({
+        stack: { indexes: [0], stacking: true, hasBand: true },
+        actions: stackActions(),
+      });
 
-      expect(screen.getByRole("button", { name: "Visible: Guitar" })).toBeEnabled();
+      const guitar = screen.getByRole("button", { name: "Visible: Guitar" });
+      expect(guitar).toBeEnabled();
+      await user.hover(guitar);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        "Hide the tab, only the audio lanes stay (editing stops)",
+      );
+    });
+
+    it("shows every eye off in a blank view, and turns a track on from there (#269)", async () => {
+      const actions = stackActions();
+      const { user } = setup({ stack: { indexes: [], stacking: true }, actions });
+
+      for (const name of ["Guitar", "Bass", "Drums"]) {
+        expect(screen.getByRole("button", { name: `Visible: ${name}` })).toHaveAttribute(
+          "aria-pressed",
+          "false",
+        );
+      }
+      await user.click(screen.getByRole("button", { name: "Visible: Bass" }));
+
+      expect(actions.onToggleVisible).toHaveBeenCalledWith(1);
     });
 
     it("adds and removes tracks from the eye", async () => {

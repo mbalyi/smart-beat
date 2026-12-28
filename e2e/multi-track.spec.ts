@@ -112,11 +112,11 @@ test.describe("several tracks in the continuous view (#157)", () => {
     await mixer(app).getByRole("button", { name: "Visible: Guitar" }).click();
     await expect.poll(() => drawnOrder(app)).toEqual(["Drums", "Bass", "Guitar"]);
 
-    // Down to one track: the last one stays.
+    // Down to one track: the last one can go too, which leaves a blank view (#269).
     await mixer(app).getByRole("button", { name: "Visible: Bass" }).click();
     await mixer(app).getByRole("button", { name: "Visible: Guitar" }).click();
     await expect.poll(() => drawnOrder(app)).toEqual(["Drums"]);
-    await expect(mixer(app).getByRole("button", { name: "Visible: Drums" })).toBeDisabled();
+    await expect(mixer(app).getByRole("button", { name: "Visible: Drums" })).toBeEnabled();
   });
 
   test("adds a track chosen for editing at the bottom of the view (#231)", async ({ app }) => {

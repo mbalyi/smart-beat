@@ -31,6 +31,7 @@ import {
   type TrackKind,
   type Tuplet,
 } from "@/lib/score/music";
+import { BARLINES, CLEFS, type BarlineStyle, type StemDirection } from "@/lib/score/notation";
 import type { SmuflName } from "@/lib/score/smufl";
 import {
   DIRECTIONS,
@@ -53,6 +54,7 @@ const {
   HarmonicType,
   KeySignatureType: KeyType,
   NoteAccidentalMode,
+  NoteOrnament,
   Ottavia,
   PickStroke,
   SlideInType,
@@ -65,6 +67,8 @@ const {
 /** Lucide icons the palette uses where music notation has no symbol. */
 export type PaletteIconName =
   | "tie"
+  | "slur"
+  | "tieChord"
   | "fillRests"
   | "insertBeat"
   | "deleteBeat"
@@ -102,6 +106,12 @@ export type PaletteAction =
   | { type: "rest" }
   | { type: "fillRests" }
   | { type: "tie" }
+  /** Slurs the selected notes, or this note to the next (#273). */
+  | { type: "slur" }
+  /** Ties every note of the beat to the matching earlier note (#273). */
+  | { type: "tieChord" }
+  /** Points the stems up or down; the active one goes back to automatic (#273). */
+  | { type: "stem"; direction: StemDirection }
   | { type: "insertBeat" }
   | { type: "deleteBeat" }
   | { type: "voice"; voice: number }
@@ -117,6 +127,12 @@ export type PaletteAction =
   | { type: "repeat"; side: "start" | "end" }
   /** Ends a repeat that plays this many times (#228); the active count removes it again. */
   | { type: "repeatEnd"; count: number }
+  /** A clef from the cursor's bar to the next clef change (#272); the active one is taken off. */
+  | { type: "clef"; clef: number; ottava: number }
+  /** How the bar ends, on every track (#272). */
+  | { type: "barline"; style: BarlineStyle }
+  /** Repeat the previous bar or two bars (a simile mark, #272). */
+  | { type: "simile"; bars: 1 | 2 }
   | { type: "noteEffect"; id: NoteEffectId; value?: number }
   | { type: "beatEffect"; id: BeatEffectId; value?: number }
   | { type: "grace"; grace: number }
@@ -406,6 +422,66 @@ const REPEAT_END_BOX: PaletteBox = {
   ],
 };
 
+/** Clefs are tall: drawn smaller so that the treble clef with its 8 fits the cell. */
+const CLEF = "text-[0.9rem]";
+
+const CLEF_BOX: PaletteBox = {
+  id: "clef",
+  label: "Clef",
+  columns: 4,
+  setting: true,
+  idle: glyph("gClef", CLEF),
+  groups: [
+    {
+      items: CLEFS.map((c) => ({
+        id: `clef:${c.id}`,
+        label: c.label,
+        visual: glyph(c.glyph, CLEF),
+        action: { type: "clef", clef: c.clef, ottava: c.ottava } as PaletteAction,
+      })),
+    },
+  ],
+};
+
+/** Barlines are thin: drawn a little bigger. */
+const BARLINE = "text-[1.5rem]";
+
+const BARLINE_BOX: PaletteBox = {
+  id: "barline",
+  label: "Barline",
+  columns: 3,
+  idle: glyph("barlineSingle", BARLINE),
+  groups: [
+    {
+      items: BARLINES.map((b) => ({
+        id: `barline:${b.style}`,
+        label: b.label,
+        visual: glyph(b.glyph, BARLINE),
+        action: { type: "barline", style: b.style } as PaletteAction,
+        neutral: b.style === "normal",
+      })),
+    },
+  ],
+};
+
+const BAR_REPEAT_BOX: PaletteBox = {
+  id: "bar-repeat",
+  label: "Bar repeat",
+  columns: 2,
+  idle: glyph("repeat1Bar"),
+  groups: [
+    {
+      items: [
+        plain("simile:1", "Repeat previous bar", glyph("repeat1Bar"), { type: "simile", bars: 1 }),
+        plain("simile:2", "Repeat previous two bars", glyph("repeat2Bars"), {
+          type: "simile",
+          bars: 2,
+        }),
+      ],
+    },
+  ],
+};
+
 const ENDINGS_BOX: PaletteBox = {
   id: "endings",
   label: "Alternate endings",
@@ -627,6 +703,33 @@ const TRILL_BOX: PaletteBox = {
           },
         ),
       ),
+    },
+  ],
+};
+
+/** Mordents and turns are flat, small glyphs: drawn bigger. */
+const ORNAMENT = "text-[1.8rem]";
+
+/** Mordents and turns (#276): one per note, pressing the one that is on takes it off. */
+const ORNAMENT_BOX: PaletteBox = {
+  id: "ornament",
+  label: "Ornament",
+  columns: 4,
+  idle: glyph("ornamentShortTrill", ORNAMENT),
+  groups: [
+    {
+      items: [
+        noteItem("ornament", glyph("ornamentShortTrill", ORNAMENT), {
+          value: NoteOrnament.UpperMordent,
+        }),
+        noteItem("ornament", glyph("ornamentMordent", ORNAMENT), {
+          value: NoteOrnament.LowerMordent,
+        }),
+        noteItem("ornament", glyph("ornamentTurn", ORNAMENT), { value: NoteOrnament.Turn }),
+        noteItem("ornament", glyph("ornamentTurnInverted", ORNAMENT), {
+          value: NoteOrnament.InvertedTurn,
+        }),
+      ],
     },
   ],
 };
@@ -882,10 +985,10 @@ export const PALETTE_SECTIONS: PaletteSection[] = [
       {
         heading: "Bar",
         entries: [
+          box(CLEF_BOX),
           box(KEY_BOX),
           box(TIME_BOX),
           box(TEMPO_BOX),
-          box(FEEL_BOX),
           cell(
             plain("repeat:start", "Repeat start", glyph("repeatLeft"), {
               type: "repeat",
@@ -893,12 +996,15 @@ export const PALETTE_SECTIONS: PaletteSection[] = [
             }),
           ),
           box(REPEAT_END_BOX),
-          box(ENDINGS_BOX),
-          box(JUMPS_BOX),
+          box(BARLINE_BOX),
+          box(BAR_REPEAT_BOX),
         ],
       },
       {
         entries: [
+          box(FEEL_BOX),
+          box(ENDINGS_BOX),
+          box(JUMPS_BOX),
           box(OCTAVE_BOX),
           cell(plain("bar", "Bar", { icon: "bar" }, { type: "bar" }, { shortcut: "⌘B" })),
         ],
@@ -931,8 +1037,23 @@ export const PALETTE_SECTIONS: PaletteSection[] = [
           ),
           cell(plain("rest", "Rest", glyph("restQuarter"), { type: "rest" }, { shortcut: "R" })),
           cell(plain("tie", "Tie", { icon: "tie" }, { type: "tie" }, { shortcut: "T" })),
+          cell(plain("slur", "Slur", { icon: "slur" }, { type: "slur" })),
+          cell(plain("tieChord", "Tie whole chord", { icon: "tieChord" }, { type: "tieChord" })),
           box(TUPLET_BOX),
           box(VOICE_BOX),
+        ],
+      },
+      {
+        entries: [
+          cell(
+            plain("stem:up", "Stem up", glyph("noteQuarterUp"), { type: "stem", direction: "up" }),
+          ),
+          cell(
+            plain("stem:down", "Stem down", glyph("noteQuarterDown"), {
+              type: "stem",
+              direction: "down",
+            }),
+          ),
         ],
       },
       {
@@ -1023,6 +1144,7 @@ export const PALETTE_SECTIONS: PaletteSection[] = [
             ),
           ),
           box(TRILL_BOX),
+          box(ORNAMENT_BOX),
           box(GRACE_BOX),
         ],
       },
@@ -1093,6 +1215,9 @@ export function actionKinds(action: PaletteAction): readonly TrackKind[] {
     case "whammy":
       return ["stringed"];
     case "lyrics":
+    case "clef":
+    case "slur":
+    case "tieChord":
       return ["stringed", "pitched"];
     default:
       return ["stringed", "pitched", "drums"];

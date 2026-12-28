@@ -19,6 +19,7 @@ import type { TrackKind } from "@/lib/score/music";
 import type { TrackMix } from "@/lib/tauri";
 import { setDrumTab } from "@/lib/score/drum-tab";
 import { restoreKeyboardsOfFile } from "@/lib/score/keyboard-staves";
+import { restoreNotationOfFile } from "@/lib/score/notation-entry";
 import { applyAlphaTabFixes } from "@/lib/score/alphatab-fixes";
 
 applyAlphaTabFixes();
@@ -210,6 +211,7 @@ export function parseScore(bytes: Uint8Array, choice: EncodingChoice = "auto"): 
     throw new ScoreLoadError("The file does not contain any tracks.");
   }
 
+  restoreNotationOfFile(score, bytes);
   restoreKeyboardsOfFile(score, bytes);
   for (const track of score.tracks) {
     track.staves.forEach(hideNativeDrumTab);

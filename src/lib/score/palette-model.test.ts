@@ -3,6 +3,7 @@ import { model } from "@coderline/alphatab";
 import { BEAT_EFFECTS, NOTE_EFFECTS, effectOff, type Effect } from "@/lib/score/effects";
 import { KEY_SIGNATURES } from "@/lib/score/keys";
 import { NOTE_VALUES, TUPLETS, tupletKey, type TrackKind } from "@/lib/score/music";
+import { CLEFS } from "@/lib/score/notation";
 import {
   PALETTE_SECTIONS,
   allItems,
@@ -156,6 +157,8 @@ describe("palette model", () => {
     has(note("trill", 1));
     has(note("trill", 2));
     for (const c of NOTE_EFFECTS.trillSpeed.choices) has(note("trillSpeed", c.value));
+    // Mordents and turns (#276).
+    for (const c of NOTE_EFFECTS.ornament.choices.slice(1)) has(note("ornament", c.value));
     for (const id of ["pickStroke", "brush", "tremolo", "fade", "wah", "rasgueado"]) {
       for (const c of BEAT_EFFECTS[id as "brush"].choices.slice(1)) has(beat(id, c.value));
     }
@@ -166,6 +169,52 @@ describe("palette model", () => {
     has((a) => a.type === "grace" && a.grace === model.GraceType.OnBeat);
     has((a) => a.type === "repeat" && a.side === "start");
     has((a) => a.type === "repeatEnd" && a.count === 2);
+    // Clefs, barlines and bar repeats (#272).
+    for (const c of CLEFS) {
+      has((a) => a.type === "clef" && a.clef === c.clef && a.ottava === c.ottava);
+    }
+    for (const style of ["normal", "double", "dashed"] as const) {
+      has((a) => a.type === "barline" && a.style === style);
+    }
+    has((a) => a.type === "simile" && a.bars === 1);
+    has((a) => a.type === "simile" && a.bars === 2);
+    // Slur, chord tie and stems (#273).
+    has((a) => a.type === "slur");
+    has((a) => a.type === "tieChord");
+    has((a) => a.type === "stem" && a.direction === "up");
+    has((a) => a.type === "stem" && a.direction === "down");
+  });
+
+  it("puts the slur and the chord tie right of the tie, and the stems in the Rhythm rows (#273)", () => {
+    const notes = PALETTE_SECTIONS.find((s) => s.id === "notes")!;
+    const rhythm = notes.rows.findIndex((r) => r.heading === "Rhythm");
+    const ids = (row: number) =>
+      notes.rows[row]!.entries.map((e) => ("cell" in e ? e.cell.id : e.box.id));
+    const first = ids(rhythm);
+    expect(first.slice(first.indexOf("tie"), first.indexOf("tie") + 3)).toEqual([
+      "tie",
+      "slur",
+      "tieChord",
+    ]);
+    expect(ids(rhythm + 1)).toEqual(["stem:up", "stem:down"]);
+    expect(notes.rows[rhythm + 1]!.heading).toBeUndefined();
+  });
+
+  it("puts the clef before the key and the barline and bar repeat after the repeat end (#272)", () => {
+    const bar = PALETTE_SECTIONS[0]!.rows[0]!.entries.map((e) =>
+      "cell" in e ? e.cell.id : e.box.id,
+    );
+    expect(bar.indexOf("clef")).toBe(bar.indexOf("key") - 1);
+    expect(bar.indexOf("barline")).toBe(bar.indexOf("repeat-end") + 1);
+    expect(bar.indexOf("bar-repeat")).toBe(bar.indexOf("barline") + 1);
+    // Clefs are for pitched notes: the drum palette has none.
+    const ids = (kind: TrackKind) =>
+      paletteFor(kind).flatMap((s) =>
+        s.rows.flatMap((r) => r.entries.map((e) => ("box" in e ? e.box.id : e.cell.id))),
+      );
+    expect(ids("drums")).not.toContain("clef");
+    expect(ids("drums")).toContain("barline");
+    expect(ids("pitched")).toContain("clef");
   });
 
   it("has the bar level boxes: all keys, time presets, tempo names, feels, endings and jumps", () => {

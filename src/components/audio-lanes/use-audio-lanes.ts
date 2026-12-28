@@ -54,6 +54,7 @@ import {
   trimToRange,
   type TimeRange,
 } from "@/lib/audio-lanes/range-edits";
+import { changesLanes } from "@/lib/audio-lanes/saved-lanes";
 import { snapMs, type SongGrid } from "@/lib/audio-lanes/sync";
 import { trimToLine } from "@/lib/audio-lanes/trim-line";
 import { errorText } from "@/lib/errors";
@@ -111,6 +112,14 @@ export interface AudioLanesOptions {
   onTimeRangeChange?: (range: TimeRange | null) => void;
   /** A Practice together session shares the lanes (missing: no session). */
   sharing?: LaneSharing;
+  /**
+   * The lanes changed since they were last saved (#280): called right away with every edit of
+   * this player's (and, for the host, with the other players' edits), so a Close or Quit right
+   * after it asks first.
+   */
+  onEdited?: () => void;
+  /** An edit of this player's added audio: a lane or a file (an import, a recording, stems). */
+  onAudioAdded?: () => void;
 }
 
 /** What takes back (or does again) one edit of this player's in a session. */
@@ -134,6 +143,16 @@ const SHARE_DELAY_MS = 80;
 const NO_FILES: ReadonlySet<string> = new Set();
 
 /** What {@link useAudioLanes} assumes when the host says nothing: no notice is shown. */
+
+/** Whether `after` has a lane or an audio file that `before` did not have (#280). */
+export function addsAudio(
+  before: Pick<AudioLanesSettings, "lanes" | "sources">,
+  after: Pick<AudioLanesSettings, "lanes" | "sources">,
+): boolean {
+  const lanes = new Set(before.lanes.map((l) => l.id));
+  const sources = new Set(before.sources.map((s) => s.id));
+  return after.lanes.some((l) => !lanes.has(l.id)) || after.sources.some((s) => !sources.has(s.id));
+}
 
 /** The fraction of the file name after the last dot, lower case. */
 const extensionOf = (name: string) => name.split(".").pop()?.toLowerCase() ?? "";
@@ -202,6 +221,8 @@ export function useAudioLanes(options: AudioLanesOptions) {
     positionMs,
     onTimeRangeChange,
     sharing,
+    onEdited,
+    onAudioAdded,
   } = options;
   const audio = useMemo(() => lanesOf(mix), [mix.audio, mix.audioTrack]); // eslint-disable-line react-hooks/exhaustive-deps
   const audioRef = useRef(audio);
@@ -260,6 +281,41 @@ export function useAudioLanes(options: AudioLanesOptions) {
   }, [positionMs]);
   /** The epoch each source was loaded in (or is being loaded in), by source id. */
   const loadedIn = useRef(new Map<string, number | null>());
+
+  // ----- unsaved changes (#280) ----------------------------------------------------------------
+  /**
+   * The lanes changed since the song was opened or last saved. Only Save clears it: undo does
+   * not, so a score undo never makes lane changes look saved.
+   */
+  const [edited, setEdited] = useState(false);
+  const editedNow = useRef(false);
+  const edits = useRef({ onEdited, onAudioAdded });
+  useEffect(() => {
+    edits.current = { onEdited, onAudioAdded };
+  });
+  /**
+   * Notes a change of the lanes from `before` to `after`. A lane's volume, pan, mute or solo is
+   * no unsaved change (they keep saving themselves, as the mixer does). `own`: this player's edit,
+   * which turns Edit Mode on when it adds audio.
+   */
+  const noteEdit = useCallback(
+    (before: AudioLanesSettings, after: AudioLanesSettings, own = true) => {
+      if (!changesLanes(before, after)) return;
+      editedNow.current = true;
+      setEdited(true);
+      edits.current.onEdited?.();
+      if (own && addsAudio(before, after)) edits.current.onAudioAdded?.();
+    },
+    [],
+  );
+  /** The song was saved, with the lanes as they are now. */
+  const markSaved = useCallback(() => {
+    editedNow.current = false;
+    setEdited(false);
+  }, []);
+  const isEdited = useCallback(() => editedNow.current, []);
+  /** This player hosts the session: the other players' edits are changes of its song. */
+  const hosting = useRef(false);
 
   // ----- sharing with a Practice together session ---------------------------------------------
   const sharingRef = useRef(sharing);
@@ -371,8 +427,9 @@ export function useAudioLanes(options: AudioLanesOptions) {
       setLastEditAt(Date.now());
       audioRef.current = next;
       commit(next);
+      noteEdit(before, next);
     },
-    [blocked, commit, finishGesture, inSession, rememberPatches],
+    [blocked, commit, finishGesture, inSession, noteEdit, rememberPatches],
   );
 
   /** Starts a drag that changes the lanes many times: undo takes it back in one step. */
@@ -394,12 +451,14 @@ export function useAudioLanes(options: AudioLanesOptions) {
   const applyQuiet = useCallback(
     (edit: (audio: AudioLanesSettings) => AudioLanesSettings) => {
       if (blocked()) return;
-      const next = edit(audioRef.current);
-      if (next === audioRef.current) return;
+      const before = audioRef.current;
+      const next = edit(before);
+      if (next === before) return;
       audioRef.current = next;
       commit(next);
+      noteEdit(before, next);
     },
-    [blocked, commit],
+    [blocked, commit, noteEdit],
   );
 
   /**
@@ -423,9 +482,10 @@ export function useAudioLanes(options: AudioLanesOptions) {
       audioRef.current = target;
       commit(target);
       setLastEditAt(Date.now());
+      noteEdit(current, target, false);
       return true;
     },
-    [commit, finishGesture, rememberPatches],
+    [commit, finishGesture, noteEdit, rememberPatches],
   );
 
   const undo = useCallback(() => {
@@ -434,12 +494,14 @@ export function useAudioLanes(options: AudioLanesOptions) {
     const { past, future } = history.current;
     const previous = past[past.length - 1];
     if (!previous) return false;
-    remember({ past: past.slice(0, -1), future: [audioRef.current, ...future] });
+    const current = audioRef.current;
+    remember({ past: past.slice(0, -1), future: [current, ...future] });
     audioRef.current = previous;
     commit(previous);
     setLastEditAt(Date.now());
+    noteEdit(current, previous, false);
     return true;
-  }, [blocked, commit, inSession, stepPatches]);
+  }, [blocked, commit, inSession, noteEdit, stepPatches]);
 
   const redo = useCallback(() => {
     if (blocked()) return false;
@@ -447,19 +509,23 @@ export function useAudioLanes(options: AudioLanesOptions) {
     const { past, future } = history.current;
     const next = future[0];
     if (!next) return false;
-    remember({ past: [...past, audioRef.current], future: future.slice(1) });
+    const current = audioRef.current;
+    remember({ past: [...past, current], future: future.slice(1) });
     audioRef.current = next;
     commit(next);
     setLastEditAt(Date.now());
+    noteEdit(current, next, false);
     return true;
-  }, [blocked, commit, inSession, stepPatches]);
+  }, [blocked, commit, inSession, noteEdit, stepPatches]);
 
   // The session's end of the lanes: what it needs to read and to apply. The bridge is handed over
   // once (the session starts it when it gets it): `commit` changes with every render, so it is read
   // through a ref, or every render would start the session over and forget what was not sent.
   const commitRef = useRef(commit);
+  const noteEditRef = useRef(noteEdit);
   useEffect(() => {
     commitRef.current = commit;
+    noteEditRef.current = noteEdit;
   });
   useEffect(() => {
     const bridge: LaneBridge = {
@@ -476,13 +542,17 @@ export function useAudioLanes(options: AudioLanesOptions) {
         if (!received) return false;
         const next = unsent.length > 0 ? applyAudioOps(received, unsent, ghosts.current) : received;
         baseline.current = base ? (receiveAudioOps(base, ops) ?? received) : received;
+        const previous = audioRef.current;
         audioRef.current = next;
         commitRef.current(next);
+        // Another player's edit changes the host's song; a guest's copy is the host's (#280).
+        if (!own && hosting.current) noteEditRef.current(previous, next, false);
         // The files these lanes play are asked for at once, before anything tries to open them.
         sharingRef.current?.sourcesChanged?.(next.sources);
         return true;
       },
       begin: (host) => {
+        hosting.current = host;
         baseline.current = host ? audioRef.current : null;
         // A guest is "in" the session once it has the host's lanes: until then it only receives.
         if (!host) baseline.current = null;
@@ -491,6 +561,7 @@ export function useAudioLanes(options: AudioLanesOptions) {
         gesture.current = null;
       },
       end: () => {
+        hosting.current = false;
         clearTimeout(shareTimer.current);
         shareTimer.current = undefined;
         baseline.current = null;
@@ -772,6 +843,12 @@ export function useAudioLanes(options: AudioLanesOptions) {
     importFiles,
     chooseFile,
     commands,
+    /** The lanes changed since the song was opened or last saved (#280). */
+    edited,
+    /** The same, as it is right now (a menu command right after an edit sees it). */
+    isEdited,
+    /** The song was saved: the lanes are no unsaved change any more. */
+    markSaved,
     /** Whether the lanes are heard with the engine in use. */
   };
 }

@@ -575,6 +575,11 @@ export function mockTauri(overrides: Record<string, CommandHandler> = {}): IpcCa
         case "plugin:process|restart":
         case "plugin:resources|close":
           return null;
+        // Quitting asks about unsaved tabs (#280): the guard is armed, a quit is confirmed.
+        case "arm_quit_guard":
+        case "allow_quit":
+        case "confirm_quit":
+          return null;
         // The sound library starts empty; the native engine is never started here.
         case "library_list":
           return [];
@@ -703,6 +708,11 @@ export async function emitMenuAction(action: MenuAction) {
 }
 
 /** Simulates File › Open Recent: the core sends the chosen path. */
+/** Test hook: the core asks the UI before quitting (File › Quit, Cmd+Q, the close button). */
+export async function emitQuitRequested() {
+  await emit("app://quit-requested", null);
+}
+
 export async function emitOpenRecent(path: string) {
   await emit("open-recent", path);
 }

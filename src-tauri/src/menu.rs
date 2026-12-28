@@ -936,7 +936,8 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             .hide_others()
             .show_all()
             .separator()
-            .quit()
+            // A custom Quit (Cmd+Q), not the predefined one: it asks about unsaved tabs (#280).
+            .item(&item(app, Quit)?)
             .build()?;
         menu = menu.item(&app_menu);
 
@@ -1187,7 +1188,7 @@ pub fn handle_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
 /// Performs a menu action: native ones here, the rest in the webview.
 pub fn dispatch<R: Runtime>(app: &AppHandle<R>, action: MenuAction) -> tauri::Result<()> {
     match action {
-        MenuAction::Quit => app.exit(0),
+        MenuAction::Quit => crate::quit_guard::request_quit(app),
         MenuAction::ClearRecent => match app.state::<RecentStore>().clear() {
             Ok(paths) => {
                 refresh_recent_menu(app, &paths);

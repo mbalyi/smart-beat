@@ -3,8 +3,9 @@ import { exporter, Settings } from "@coderline/alphatab";
 
 import { appendZipEntry } from "@/lib/export/zip";
 import { withWritableDrumKits } from "@/lib/score/drum-kit";
-import { KEYBOARD_ENTRY, keyboardEntryData, keyboardStaves } from "@/lib/score/keyboard-staves";
+import { KEYBOARD_ENTRY, keyboardStaves } from "@/lib/score/keyboard-staves";
 import type { Score } from "@/lib/score/model";
+import { notationEntryOf } from "@/lib/score/notation-entry";
 
 export function writeGp7(score: Score): Uint8Array {
   // Keyboard staves are written as guitar ones: note which, so that opening the file restores them.
@@ -13,9 +14,14 @@ export function writeGp7(score: Score): Uint8Array {
   const bytes = withWritableDrumKits(score, () =>
     withUniqueIds(score, () => new exporter.Gp7Exporter().export(score, new Settings())),
   );
-  return keyboards.length === 0
+  // Signs Guitar Pro has no field for (dashed barlines, slurs) go in the same entry (#272, #273).
+  const entry = { ...(keyboards.length > 0 && { keyboards }), ...notationEntryOf(score) };
+  return Object.keys(entry).length === 0
     ? bytes
-    : appendZipEntry(bytes, { name: KEYBOARD_ENTRY, data: keyboardEntryData(keyboards) });
+    : appendZipEntry(bytes, {
+        name: KEYBOARD_ENTRY,
+        data: new TextEncoder().encode(JSON.stringify(entry)),
+      });
 }
 
 /**

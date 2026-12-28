@@ -27,11 +27,12 @@ export interface StackToggle {
 /**
  * Shows `track` in the stack, after the last one, or hides it (#231). Any track can be hidden,
  * the one being edited included: editing then moves to the top remaining track, so the edited
- * track stays in the stack. The last track in the view cannot be hidden.
+ * track stays in the stack. Hiding the last track leaves an empty stack (a blank view, #269); the
+ * edited track stays `active`.
  */
 export function toggleInStack(stack: readonly Track[], track: Track, active: Track): StackToggle {
   if (!stack.includes(track)) return { stack: [...stack, track], active };
-  if (stack.length < 2) return { stack: [...stack], active };
+  if (stack.length < 2) return { stack: [], active };
   const rest = stack.filter((t) => t !== track);
   return { stack: rest, active: track === active ? rest[0]! : active };
 }

@@ -243,24 +243,38 @@ test.describe("lanes under the tabs in the continuous layout", () => {
     await expect(band.getByTestId("band-position-line")).toBeVisible();
   });
 
-  /** Saves the song's mix with only the lanes at `indexes` shown under the tabs, and opens it again. */
+  /** Saves the song with only the lanes at `indexes` shown under the tabs, and opens it again. */
   async function reopenWithShown(app: Page, indexes: number[]) {
-    // The app saves a changed mix after a short delay, and right away when the song closes. Wait
-    // until what is saved is what the lanes are now (both eyes), or that late save would write the
-    // old flags over the ones set below, as the song closes to be opened again.
+    // Lanes are stored only by Save (#280): in the song's project settings, and in the mix the app
+    // keeps for it. The kept mix is written a moment later (and again as the song closes), so wait
+    // until both hold what the lanes are now (both eyes), or that late write would put the old
+    // flags back over the ones set below.
+    await emitMenuAction(app, "save");
     await expect
       .poll(() =>
         app.evaluate(() => {
           const flags = (lanes?: { shownInScore?: boolean }[]) =>
             JSON.stringify(lanes?.map((l) => !!l.shownInScore));
-          const saved = ([...window.__mixes.values()][0] as SavedMix | undefined)?.audio?.lanes;
-          return saved?.length === 2 && flags(saved) === flags(window.__engineLanes?.audio.lanes);
+          const now = flags(window.__engineLanes?.audio.lanes);
+          const stores = [
+            ...window.__mixes.values(),
+            ...Object.values(window.__projectSettings),
+          ] as SavedMix[];
+          const saved = stores.filter((m) => m.audio);
+          return (
+            saved.length >= 2 &&
+            saved.every((m) => m.audio!.lanes.length === 2 && flags(m.audio!.lanes) === now)
+          );
         }),
       )
       .toBe(true);
     await app.evaluate((shown) => {
-      for (const mix of window.__mixes.values()) {
-        (mix as SavedMix).audio?.lanes.forEach((lane, i) => {
+      const stores = [
+        ...window.__mixes.values(),
+        ...Object.values(window.__projectSettings),
+      ] as SavedMix[];
+      for (const mix of stores) {
+        mix.audio?.lanes.forEach((lane, i) => {
           if (shown.includes(i)) lane.shownInScore = true;
           else delete lane.shownInScore;
         });

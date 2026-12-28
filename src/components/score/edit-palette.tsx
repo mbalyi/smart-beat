@@ -1,6 +1,7 @@
 import { Fragment, useId, useState, type KeyboardEvent } from "react";
 import { model } from "@coderline/alphatab";
 
+import { BarRepeatDialog } from "@/components/score/bar-repeat-dialog";
 import { NestedTupletDialog } from "@/components/score/nested-tuplet-dialog";
 import {
   CellVisual,
@@ -37,6 +38,7 @@ import {
   type TrackKind,
   type Tuplet,
 } from "@/lib/score/music";
+import type { BarlineStyle, StemDirection } from "@/lib/score/notation";
 import { timeSignatureText, type BarSettings, type TimeSignature } from "@/lib/score/structure";
 
 const { GraceType } = model;
@@ -49,6 +51,12 @@ export interface EditActions {
   /** Fills the bar (or the selected bars) with rests of the selected note value. */
   onFillRests: () => void;
   onTie: () => void;
+  /** Slurs the selected notes, or this note to the next (#273); on a slur, takes it off. */
+  onSlur: () => void;
+  /** Ties every note of the beat (or the selection) to the beat before (#273), or unties it. */
+  onTieChord: () => void;
+  /** Points the stems up or down (#273); the direction that is on goes back to automatic. */
+  onStem: (direction: StemDirection) => void;
   onInsertBeat: () => void;
   onDeleteBeat: () => void;
   onVoice: (voice: number) => void;
@@ -59,6 +67,12 @@ export interface EditActions {
    * and jumps. Time, key and feel last until the next bar that changes them.
    */
   onBarSettings: (changes: Partial<BarSettings>) => void;
+  /** Writes a clef on this track from the cursor's bar (#272); the active one is taken off. */
+  onClef: (clef: number, ottava: number) => void;
+  /** Ends the cursor's bar (or the selected bars) with a barline, on every track (#272). */
+  onBarline: (style: BarlineStyle) => void;
+  /** Repeats the previous bar or two bars (#272); the active sign is taken off. */
+  onBarRepeat: (bars: 1 | 2) => void;
   /** Opens the keyboard shortcuts (left out of the palette when missing). */
   onShortcuts?: () => void;
   /** Gives focus back to the score after a palette action. */
@@ -91,6 +105,18 @@ export interface PaletteState {
   repeatEnd: boolean;
   /** How many times the repeat ending at the cursor's bar plays (0: none). */
   repeatCount: number;
+  /** The clef of the cursor's bar (or the selected bars) of this track (#272). */
+  clef: (clef: number, ottava: number) => ToggleState;
+  barline: (style: BarlineStyle) => ToggleState;
+  barRepeat: (bars: 1 | 2) => ToggleState;
+  /** Whether there are enough bars before the cursor's bar for a bar repeat sign. */
+  canBarRepeat: (bars: 1 | 2) => boolean;
+  /** Whether the sign would replace notes: the palette asks first. */
+  barRepeatReplacesMusic: (bars: 1 | 2) => boolean;
+  /** Slurred, tied as a whole chord, stems up or down: the selection or the cursor's (#273). */
+  slur: ToggleState;
+  tieChord: ToggleState;
+  stem: (direction: StemDirection) => ToggleState;
 }
 
 const SECTION = "flex flex-col gap-[3px] border-t border-sidebar-border py-2.5 first:border-t-0";
@@ -163,6 +189,8 @@ export function EditPalette({
 }) {
   const auditionId = useId();
   const [nestedOpen, setNestedOpen] = useState(false);
+  /** The bar repeat sign waiting for "Replace notes" (#272). */
+  const [repeatAsked, setRepeatAsked] = useState<1 | 2 | null>(null);
 
   const note = effects.note;
   const beatEffects = effects.beat;
@@ -180,6 +208,12 @@ export function EditPalette({
         return dots(action.count);
       case "tie":
         return tie;
+      case "slur":
+        return state.slur;
+      case "tieChord":
+        return state.tieChord;
+      case "stem":
+        return state.stem(action.direction);
       case "voice":
         return onOff(voice === action.voice);
       case "tuplet":
@@ -203,6 +237,12 @@ export function EditPalette({
         return onOff(action.side === "start" ? state.repeatStart : state.repeatEnd);
       case "repeatEnd":
         return onOff(state.repeatCount === action.count);
+      case "clef":
+        return state.clef(action.clef, action.ottava);
+      case "barline":
+        return state.barline(action.style);
+      case "simile":
+        return state.barRepeat(action.bars);
       case "noteEffect":
         return state.effect("note", action.id, action.value);
       case "beatEffect":
@@ -233,9 +273,12 @@ export function EditPalette({
       case "grace":
       case "fermata":
       case "whammy":
+      case "stem":
         return beatEffects === null;
       case "bend":
         return note === null;
+      case "simile":
+        return !state.canBarRepeat(action.bars);
       default:
         return false;
     }
@@ -260,6 +303,15 @@ export function EditPalette({
         return false;
       case "tie":
         edit.onTie();
+        return false;
+      case "slur":
+        edit.onSlur();
+        return false;
+      case "tieChord":
+        edit.onTieChord();
+        return false;
+      case "stem":
+        edit.onStem(action.direction);
         return false;
       case "insertBeat":
         edit.onInsertBeat();
@@ -308,6 +360,19 @@ export function EditPalette({
       case "repeatEnd":
         // The count already there takes the repeat end away again.
         fx.onRepeatEnd(state.repeatCount === action.count ? 0 : action.count);
+        return false;
+      case "clef":
+        edit.onClef(action.clef, action.ottava);
+        return false;
+      case "barline":
+        edit.onBarline(action.style);
+        return false;
+      case "simile":
+        if (state.barRepeatReplacesMusic(action.bars)) {
+          setRepeatAsked(action.bars);
+          return true;
+        }
+        edit.onBarRepeat(action.bars);
         return false;
       case "noteEffect": {
         if (action.value === undefined) {
@@ -506,6 +571,18 @@ export function EditPalette({
         </p>
       </div>
       {/* Outside the toolbars: their mouse handler must not see the dialog's clicks. */}
+      <BarRepeatDialog
+        bars={repeatAsked}
+        onCancel={() => setRepeatAsked(null)}
+        onReplace={(bars) => {
+          setRepeatAsked(null);
+          edit.onBarRepeat(bars);
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          edit.onDone();
+        }}
+      />
       <NestedTupletDialog
         open={nestedOpen}
         onOpenChange={setNestedOpen}

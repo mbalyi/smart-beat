@@ -545,7 +545,7 @@ export function TrackList({
   stack?: {
     indexes: number[];
     stacking: boolean;
-    /** Audio lanes are in the view: the last tab may go, only the lanes stay (#231). */
+    /** Audio lanes are in the view: hiding the last tab leaves them (#231), not a blank view (#269). */
     hasBand?: boolean;
   };
   mix: MixerSettings;
@@ -852,10 +852,9 @@ export function TrackList({
             const stacked = stacking && position >= 0;
             const place =
               stacking && stack && position >= 0 ? { position, of: stack.indexes.length } : null;
-            // Any track can be taken out of the view, the edited one included (#231); only the
-            // last one stays.
+            // Any track can be taken out of the view, the edited one and the last one included
+            // (#231, #269).
             const alone = stacked && !!stack && stack.indexes.length < 2;
-            const lastInView = alone && !stack?.hasBand;
             const automation = trackAutomation(mix, i);
             const lane = lanes[i] ?? "volume";
             const focused = mix.focus === i;
@@ -944,7 +943,6 @@ export function TrackList({
                       </div>
                       <RowEye
                         pressed={stacking ? stacked : isShown}
-                        disabled={lastInView}
                         onPressedChange={() =>
                           stacking && actions.onToggleVisible
                             ? actions.onToggleVisible(i)
@@ -953,15 +951,15 @@ export function TrackList({
                         label={`Visible: ${track.name}`}
                         title={
                           stacking
-                            ? lastInView
-                              ? "The last track stays in the view"
-                              : stacked
-                                ? alone
+                            ? stacked
+                              ? alone
+                                ? stack?.hasBand
                                   ? "Hide the tab, only the audio lanes stay (editing stops)"
-                                  : isShown
-                                    ? "Take out of the continuous view (editing moves to the next track)"
-                                    : "Take out of the continuous view"
-                                : "Show in the continuous view"
+                                  : "Hide the tab, the view is blank (editing stops)"
+                                : isShown
+                                  ? "Take out of the continuous view (editing moves to the next track)"
+                                  : "Take out of the continuous view"
+                              : "Show in the continuous view"
                             : "Show in the score"
                         }
                         keepHandleRoom={stacking}

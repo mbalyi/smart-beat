@@ -48,9 +48,9 @@ test.describe("Shift selection (#92)", () => {
     await expect(app.getByTestId("edit-selection")).not.toHaveCount(0);
 
     await app.mouse.click(notes[5]!.x, notes[5]!.y, { button: "right" });
-    await expect(app.getByRole("menuitem", { name: "Copy" })).toBeVisible();
-    await expect(app.getByRole("menuitem", { name: "Cut" })).toBeDisabled();
-    await expect(app.getByRole("menuitem", { name: "Delete" })).toBeDisabled();
+    await expect(app.getByRole("menuitem", { name: "Copy", exact: true })).toBeVisible();
+    await expect(app.getByRole("menuitem", { name: "Cut", exact: true })).toBeDisabled();
+    await expect(app.getByRole("menuitem", { name: "Delete", exact: true })).toBeDisabled();
     await expect(app.getByTestId("edit-selection")).not.toHaveCount(0); // stays
 
     await app.getByRole("menuitem", { name: "Loop Selection" }).click();
