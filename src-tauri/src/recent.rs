@@ -4,6 +4,7 @@
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +31,9 @@ pub fn ensure_store<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Resu
 #[derive(Debug, Clone)]
 pub struct RecentStore {
     path: PathBuf,
+    /// Held across each read-modify-write (`add`, `remove`), which run on the async command pool:
+    /// a tab switch and a save at the same moment must not drop one of the two songs.
+    lock: Arc<Mutex<()>>,
 }
 
 /// One remembered song: where it is and when it was last opened, saved or switched to.
@@ -68,6 +72,7 @@ impl RecentStore {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self {
             path: dir.into().join(FILE_NAME),
+            lock: Arc::default(),
         }
     }
 
@@ -124,6 +129,7 @@ impl RecentStore {
         if path.is_empty() {
             return Err(CommandError::new(ErrorKind::NotFound, "The path is empty."));
         }
+        let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
         let mut entries = self.load_entries();
         entries.retain(|existing| existing.path != path);
         entries.insert(
@@ -139,12 +145,14 @@ impl RecentStore {
 
     /// Forgets `path` (e.g. the file was deleted) and returns the new list.
     pub fn remove(&self, path: &str) -> Result<Vec<String>, CommandError> {
+        let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
         let mut entries = self.load_entries();
         entries.retain(|existing| existing.path != path);
         self.save(&entries)
     }
 
     pub fn clear(&self) -> Result<Vec<String>, CommandError> {
+        let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
         self.save(&[])
     }
 
@@ -189,6 +197,21 @@ mod tests {
     fn starts_empty() {
         let (_dir, store) = store();
         assert!(store.load().is_empty());
+    }
+
+    #[test]
+    fn songs_added_at_the_same_time_are_all_kept() {
+        let (_dir, store) = store();
+        let threads: Vec<_> = (0..MAX_RECENT)
+            .map(|n| {
+                let store = store.clone();
+                std::thread::spawn(move || store.add(&format!("/s{n}.gp5")))
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap().unwrap();
+        }
+        assert_eq!(store.load().len(), MAX_RECENT);
     }
 
     #[test]

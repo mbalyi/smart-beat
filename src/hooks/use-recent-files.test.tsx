@@ -46,6 +46,14 @@ describe("useRecentFiles", () => {
     await waitFor(() => expect(paths(result.current)).toEqual(["/b.gp5", "/a.gp5"]));
   });
 
+  it("is read at the start even when a song is shown first", async () => {
+    // Opening Smart Beat with a file: the Practice together launcher still lists Recent.
+    mockTauri();
+    backend.recent = ["/a.gp5"];
+    const { result } = renderHook(() => useRecentFiles(() => {}, 0, false));
+    await waitFor(() => expect(paths(result.current)).toEqual(["/a.gp5"]));
+  });
+
   it("is empty in a browser", async () => {
     const { result } = renderHook(() => useRecentFiles(() => {}));
     await act(async () => {});

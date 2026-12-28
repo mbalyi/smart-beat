@@ -105,8 +105,10 @@ export function Welcome({
   const entries = recentEntries(onOpenRecent ? recent : [], stems.songs);
   const favourites = useFavourites();
   // Tabs need a way to open them, separated songs the stem library.
+  // A starred separated song waits for the library list: before it is read (or when it can't
+  // be), a song missing from it is not known to be gone (#279).
   const starred = favourites.items.filter((item) =>
-    item.kind === "tab" ? onOpenRecent !== undefined : onOpenStemSong !== undefined,
+    item.kind === "tab" ? onOpenRecent !== undefined : onOpenStemSong !== undefined && stems.loaded,
   );
   const missingTabs = useMissingFiles(starred);
   return (

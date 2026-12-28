@@ -10,12 +10,18 @@ import { deleteStemSong, listStemSongs, type StemSong } from "@/lib/tauri";
 export function useStemSongs(enabled: boolean) {
   const [songs, setSongs] = useState<StemSong[]>([]);
   const [error, setError] = useState("");
+  // Whether the library list has been read: until then a song that is not in it is not gone.
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     if (!enabled) return;
     let alive = true;
     listStemSongs().then(
-      (list) => alive && setSongs(list),
+      (list) => {
+        if (!alive) return;
+        setSongs(list);
+        setLoaded(true);
+      },
       () => {},
     );
     return () => {
@@ -33,5 +39,5 @@ export function useStemSongs(enabled: boolean) {
     }
   };
 
-  return { songs: enabled ? songs : [], remove, error };
+  return { songs: enabled ? songs : [], loaded: enabled && loaded, remove, error };
 }

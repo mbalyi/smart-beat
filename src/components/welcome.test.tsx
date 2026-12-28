@@ -748,6 +748,23 @@ describe("Welcome: Favourites (#279)", () => {
     );
   });
 
+  it("does not call a starred separated song gone before the library is read", async () => {
+    // The library list never arrives (it failed): the song may well still be there.
+    mockTauri({ stems_list: () => Promise.reject(new Error("offline")) });
+    backend.files.set(RIFF, new Uint8Array([1]));
+    backend.favourites = [
+      { kind: "tab", path: RIFF },
+      { kind: "stem", id: STEM_SONG.id },
+    ];
+    renderStarred();
+    const section = (await screen.findByRole("heading", { name: "Favourites" })).closest(
+      "section",
+    )!;
+    await within(section).findByRole("button", { name: /^riff\.gp5/ });
+    expect(within(section).queryByText("No longer in the stem library")).not.toBeInTheDocument();
+    expect(within(section).queryAllByTestId("missing-favourite")).toHaveLength(0);
+  });
+
   it("has no accessibility violations with a Favourites section", async () => {
     mockTauri();
     backend.files.set(RIFF, new Uint8Array([1]));

@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { loadRecentEntries, onOpenRecent, onRecentChanged, type RecentFile } from "@/lib/tauri";
 
@@ -20,9 +20,13 @@ function withTimes(paths: readonly string[], known: readonly RecentFile[]): Rece
 export function useRecentFiles(onOpen: (path: string) => void, version = 0, shown = true) {
   const [entries, setEntries] = useState<RecentFile[]>([]);
   const openPath = useEffectEvent(onOpen);
+  const loaded = useRef(false);
 
+  // Loaded at the start even when a song is shown first (the Practice together launcher lists
+  // it too), and again when `version` changes or the start screen is shown again.
   useEffect(() => {
-    if (!shown) return;
+    if (!shown && loaded.current) return;
+    loaded.current = true;
     let cancelled = false;
     loadRecentEntries().then(
       (list) => {

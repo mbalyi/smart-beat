@@ -6,6 +6,7 @@
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -62,6 +63,9 @@ pub fn ensure_store<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Resu
 #[derive(Debug, Clone)]
 pub struct FavouritesStore {
     path: PathBuf,
+    /// Held across each read-modify-write: `set_favourite` runs on the async command pool, and
+    /// two stars toggled at once must not both read the old list (one would be lost).
+    lock: Arc<Mutex<()>>,
 }
 
 impl FavouritesStore {
@@ -69,6 +73,7 @@ impl FavouritesStore {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self {
             path: dir.into().join(FILE_NAME),
+            lock: Arc::default(),
         }
     }
 
@@ -109,6 +114,7 @@ impl FavouritesStore {
                 "The song to star has no path or id.",
             ));
         }
+        let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
         let mut stored = self.read();
         let had = stored.items.contains(item);
         if on && !had {
@@ -272,6 +278,21 @@ mod tests {
         };
         stems.commit(staging, &song).unwrap();
         stems
+    }
+
+    #[test]
+    fn stars_toggled_at_the_same_time_are_all_kept() {
+        let (_dir, store) = store();
+        let threads: Vec<_> = (0..16)
+            .map(|n| {
+                let store = store.clone();
+                std::thread::spawn(move || store.set(&tab(&format!("/s{n}.gp5")), true, None))
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap().unwrap();
+        }
+        assert_eq!(store.load().len(), 16);
     }
 
     const ID: &str = "0123456789abcdef";
