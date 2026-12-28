@@ -2,7 +2,14 @@ import type { Locator, Page } from "@playwright/test";
 
 import features from "../src/lib/features.json" with { type: "json" };
 
-import { emitMenuAction, expect, openSong, test, waitForAnimations } from "./fixtures";
+import {
+  emitMenuAction,
+  expect,
+  expectNoA11yViolations,
+  openSong,
+  test,
+  waitForAnimations,
+} from "./fixtures";
 
 type Opener = (app: Page) => Promise<void>;
 
@@ -77,5 +84,31 @@ for (const viewport of [
         }
       });
     }
+  });
+}
+
+/** The update dialog in the modern layout (#282): neon frame, Markdown notes, pinned footer. */
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`the update dialog has no WCAG violations in ${colorScheme} mode (#282)`, async ({
+    app,
+  }) => {
+    await app.emulateMedia({ colorScheme });
+    await app.evaluate(() => {
+      window.__update = {
+        version: "0.2.0",
+        body: [
+          "## Added",
+          "- **Markdown** release notes with `code` and a [link](https://github.com/mbalyi/smart-beat/issues/282).",
+          "### Fixed",
+          "1. A longer note, so the body has more than one line of text to show.",
+        ].join("\n"),
+      };
+    });
+    await emitMenuAction(app, "check-for-updates");
+
+    const dialog = app.getByRole("dialog", { name: "Update available" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("link", { name: "link" })).toBeVisible();
+    await expectNoA11yViolations(app, { popup: "[role=dialog]" });
   });
 }

@@ -18,6 +18,12 @@ export const PROJECT_LINKS = [
   `${PROJECT.repository}/blob/main/docs/stem-separation-spike.md`,
 ];
 
+/**
+ * Every page under the repository (the opener capability's glob, where `*` also matches `/`):
+ * release notes may link to issues, pull requests and docs there, and only there.
+ */
+export const REPOSITORY_PAGES = `${PROJECT.repository}/*`;
+
 /** The page that says what stem separation can and cannot do (Stem separation page, "Limits"). */
 export const STEM_LIMITS_URL = PROJECT_LINKS[3]!;
 
