@@ -4,6 +4,7 @@ import {
   emitMenuAction,
   expect,
   expectNoA11yViolations,
+  tabKey,
   test,
   waitForAnimations,
 } from "./fixtures";
@@ -76,7 +77,7 @@ test.describe("updates (#82)", () => {
     await expect(dialog).toBeVisible();
   });
 
-  test("the update dialog works with the keyboard alone (#282)", async ({ app }) => {
+  test("the update dialog works with the keyboard alone (#282)", async ({ app, browserName }) => {
     await offerUpdate(app);
     await emitMenuAction(app, "check-for-updates");
     const dialog = app.getByRole("dialog", { name: "Update available" });
@@ -94,7 +95,7 @@ test.describe("updates (#82)", () => {
     expect(await focused()).toBe("Update details");
     const order: string[] = [];
     for (let i = 0; i < 3; i++) {
-      await app.keyboard.press("Tab");
+      await app.keyboard.press(tabKey(browserName));
       order.push(await focused());
     }
     expect(order).toEqual(["#282", "Later", "Download & Install"]);
