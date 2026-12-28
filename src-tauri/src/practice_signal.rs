@@ -313,11 +313,11 @@ impl Signal {
     }
 }
 
-/// What a person typed, as a room code: case, dashes and spaces do not matter.
+/// What a person typed, as a room code: case, spaces and dashes (Unicode dashes too) do not matter.
 pub fn normalize(text: &str) -> String {
     text.to_ascii_uppercase()
         .chars()
-        .filter(|c| !c.is_whitespace() && *c != '-')
+        .filter(|c| !c.is_whitespace() && !crate::practice::is_code_dash(*c))
         .map(|c| match c {
             'I' | 'L' => '1',
             'O' => '0',
@@ -535,6 +535,15 @@ mod tests {
         assert_eq!(normalize("abcd-efgh"), "ABCDEFGH");
         assert_eq!(normalize(" ab cd  ef-gh "), "ABCDEFGH");
         assert_eq!(normalize("o1il"), "0111");
+    }
+
+    #[test]
+    fn a_pasted_code_may_have_the_dashes_of_a_chat_app() {
+        for dash in [
+            '\u{2010}', '\u{2011}', '\u{2012}', '\u{2013}', '\u{2014}', '\u{2015}', '\u{2212}',
+        ] {
+            assert_eq!(normalize(&format!("abcd{dash}efgh")), "ABCDEFGH");
+        }
     }
 
     #[test]

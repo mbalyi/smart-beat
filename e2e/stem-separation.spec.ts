@@ -947,7 +947,11 @@ test.describe("Stem separation (#186)", () => {
         // The original is gone: the box is disabled.
         await dialog.getByRole("button", { name: "Close" }).first().click();
         await app.evaluate(() => (window.__stems.songs[0].hasOriginal = false));
-        await app.getByRole("button", { name: "Smart Beat", exact: true }).click();
+        // The focus goes back to Save stems once the dialog is gone, and at 375 px its tooltip
+        // covers the logo: go home with the keyboard.
+        await expect(dialog).toBeHidden();
+        await app.getByRole("button", { name: "Smart Beat", exact: true }).focus();
+        await app.keyboard.press("Enter");
         await stemCard(app, "neon-nights")
           .getByRole("button", { name: /^neon-nights/ })
           .click();

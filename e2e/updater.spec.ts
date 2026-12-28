@@ -4,11 +4,17 @@ import {
   emitMenuAction,
   expect,
   expectNoA11yViolations,
+  tabKey,
   test,
   waitForAnimations,
 } from "./fixtures";
 
-const NOTES = "### Added\n- Check for Updates.\n- An update dialog.";
+const NOTES = [
+  "## Added",
+  "- Check for Updates.",
+  "- An update dialog with **Markdown** notes, see [#282](https://github.com/mbalyi/smart-beat/issues/282).",
+  "- <b>Raw markup</b> and [another site](https://example.com/) stay plain text.",
+].join("\n");
 
 /** Has the mocked updater plugin find version 0.2.0. */
 const offerUpdate = (app: Page) =>
@@ -39,13 +45,63 @@ test.describe("updates (#82)", () => {
     await expect(dialog).toContainText("0.1.0");
     await expect(dialog).toContainText("Available version");
     await expect(dialog).toContainText("0.2.0");
-    await expect(dialog.getByRole("region", { name: "Release notes" })).toContainText(
-      "An update dialog.",
-    );
+    const notes = dialog.getByRole("region", { name: "Release notes" });
+    await expect(notes).toContainText("An update dialog with Markdown notes");
+    await expect(notes.getByRole("heading", { name: "Added" })).toBeVisible();
+    await expect(notes.locator("strong")).toHaveText("Markdown");
+    // Raw HTML is dropped and a link to another site is only text.
+    await expect(notes.locator("b")).toHaveCount(0);
+    await expect(notes.getByRole("link")).toHaveCount(1);
+    await expect(notes).toContainText("another site stay plain text.");
 
     await dialog.getByRole("button", { name: "Later" }).click();
     await expect(dialog).toBeHidden();
     expect(await ipcCommands(app)).not.toContain("plugin:updater|download_and_install");
+  });
+
+  test("a release-note link to the repository opens in the system browser (#282)", async ({
+    app,
+  }) => {
+    await offerUpdate(app);
+    await emitMenuAction(app, "check-for-updates");
+
+    const dialog = app.getByRole("dialog", { name: "Update available" });
+    await dialog.getByRole("link", { name: "#282" }).click();
+    await expect.poll(() => ipcCommands(app)).toContain("plugin:opener|open_url");
+    const call = await app.evaluate(() =>
+      window.__ipcCalls.find((c) => c.cmd === "plugin:opener|open_url"),
+    );
+    expect(call?.args).toMatchObject({ url: "https://github.com/mbalyi/smart-beat/issues/282" });
+    // The app stays where it is, with the dialog open.
+    expect(new URL(app.url()).hostname).toBe("127.0.0.1");
+    await expect(dialog).toBeVisible();
+  });
+
+  test("the update dialog works with the keyboard alone (#282)", async ({ app, browserName }) => {
+    await offerUpdate(app);
+    await emitMenuAction(app, "check-for-updates");
+    const dialog = app.getByRole("dialog", { name: "Update available" });
+    await expect(dialog).toBeVisible();
+    await waitForAnimations(app);
+
+    const focused = () =>
+      app.evaluate(
+        () =>
+          document.activeElement?.getAttribute("aria-label") ??
+          document.activeElement?.textContent?.trim() ??
+          "",
+      );
+    // The scrolling body takes the focus first, then the notes' link, Later and Download & Install.
+    expect(await focused()).toBe("Update details");
+    const order: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      await app.keyboard.press(tabKey(browserName));
+      order.push(await focused());
+    }
+    expect(order).toEqual(["#282", "Later", "Download & Install"]);
+
+    await app.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
   });
 
   test("Download & Install shows progress, cannot be closed, then restarts the app", async ({

@@ -80,6 +80,13 @@ export const FEATURE_REGISTRY: readonly FeatureEntry[] = [
     tour: "audio-lanes",
   },
   {
+    id: "favourites-recent",
+    title: "Favourites and Recent in the order you used",
+    summary:
+      "Star a tab or a separated song on the start page, in the tab's toolbar, on the stem page or with File › Add to Favourites, and it stays in the new Favourites section above Recent songs for good. Recent songs now lists tabs and separated songs together, the one you last opened, saved or switched to first, and a new tab joins it on its first save.",
+    since: "1.4.0",
+  },
+  {
     id: "blank-continuous-view",
     title: "Hide every track in the continuous view",
     summary:

@@ -1,12 +1,14 @@
 import { CheckIcon, CloudIcon, LayersIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 
+import { FavouriteButton } from "@/components/favourite-button";
 import { ShareButton } from "@/components/share-button";
 import { isInFolder } from "@/components/stems/stem-recent";
 import { engineLabel } from "@/components/stems/stem-engines";
 import { formatTime } from "@/components/stems/stem-labels";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { stemFavourite } from "@/hooks/use-favourites";
 import { stemShareTarget } from "@/lib/cloud-share";
 import type { StemSong } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
@@ -93,6 +95,7 @@ export function StemRecentCard({
         </div>
       ) : (
         <div className="flex shrink-0 items-center">
+          <FavouriteButton item={stemFavourite(song.id)} name={song.name} />
           <ShareButton target={stemShareTarget(song)} />
           <Button
             variant="ghost"

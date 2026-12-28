@@ -3,10 +3,12 @@ import { emit } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 
 import {
+  FAVOURITES_CHANGED_EVENT,
   MENU_EVENT,
   SCORE_EXTENSIONS,
   type AppInfo,
   type CommandError,
+  type Favourite,
   type MenuAction,
   type MenuState,
   type MixerSettings,
@@ -170,6 +172,13 @@ export const backend = {
   menuState: null as MenuState | null,
   /** Recently opened songs, most recent first (see `src-tauri/src/recent.rs`). */
   recent: [] as string[],
+  /**
+   * When each recent song was last used (`load_recent_entries`). A path without a time gets
+   * {@link OLD_RECENT_MS} less its place in the list: older than any test's separated song.
+   */
+  recentTimes: new Map<string, number>(),
+  /** The starred songs, most recently starred first (see `src-tauri/src/favourites.rs`). */
+  favourites: [] as Favourite[],
   /** Songs the system asked to open that the page has not collected (`src-tauri/src/open_file.rs`). */
   pendingOpen: [] as string[],
   /** Path the Save dialog picks, or `null` for Cancel. */
@@ -206,6 +215,12 @@ export const backend = {
 
 const MAX_RECENT = 10;
 
+/** The time of a recent song that a test listed without one (2001). */
+export const OLD_RECENT_MS = 1_000_000_000_000;
+
+const sameFavourite = (a: Favourite, b: Favourite) =>
+  a.kind === "tab" ? b.kind === "tab" && a.path === b.path : b.kind === "stem" && a.id === b.id;
+
 let lastOptions: { headers?: Record<string, string> } | undefined;
 
 const fail = (kind: CommandError["kind"], message: string): never => {
@@ -239,6 +254,8 @@ export function mockTauri(overrides: Record<string, CommandHandler> = {}): IpcCa
   backend.cloudStems = [];
   backend.menuState = null;
   backend.recent = [];
+  backend.recentTimes = new Map();
+  backend.favourites = [];
   backend.pendingOpen = [];
   backend.saveResult = null;
   backend.written.clear();
@@ -294,10 +311,33 @@ export function mockTauri(overrides: Record<string, CommandHandler> = {}): IpcCa
           return backend.pendingOpen.splice(0);
         case "load_recent_files":
           return backend.recent;
+        case "load_recent_entries":
+          return backend.recent.map((path, index) => ({
+            path,
+            openedAt: backend.recentTimes.get(path) ?? OLD_RECENT_MS - index,
+          }));
         case "add_recent_file": {
           const { path } = args as { path: string };
           backend.recent = [path, ...backend.recent.filter((p) => p !== path)].slice(0, MAX_RECENT);
+          backend.recentTimes.set(path, Date.now());
           return backend.recent;
+        }
+        case "score_file_stamp": {
+          // Only whether the file is there matters to the tests.
+          const { path } = args as { path: string };
+          return backend.files.has(path) ? { modified_ms: 0, hash: "" } : null;
+        }
+        case "load_favourites":
+          return backend.favourites;
+        case "set_favourite": {
+          const { item, on } = args as { item: Favourite; on: boolean };
+          const had = backend.favourites.some((f) => sameFavourite(f, item));
+          if (on && !had) backend.favourites = [item, ...backend.favourites];
+          if (!on && had)
+            backend.favourites = backend.favourites.filter((f) => !sameFavourite(f, item));
+          const list = backend.favourites;
+          void emit(FAVOURITES_CHANGED_EVENT, list);
+          return list;
         }
         case "remove_recent_file": {
           const { path } = args as { path: string };

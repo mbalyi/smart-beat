@@ -164,6 +164,58 @@ fn check_for_updates_is_always_available(menu: &Menu<MockRuntime>) {
     assert!(position(MenuAction::CheckForUpdates).is_some());
 }
 
+/// File › Add to Favourites (#279) follows the shown item: disabled for an unsaved tab or none,
+/// "Remove from Favourites" once it is starred. It sits right after Open Recent.
+fn add_to_favourites_follows_the_shown_item(menu: &Menu<MockRuntime>) {
+    let text = |menu: &Menu<MockRuntime>| {
+        let found = item(menu, MenuAction::ToggleFavourite);
+        let item = found.as_menuitem().expect("a plain item").clone();
+        (item.text().unwrap(), item.is_enabled().unwrap())
+    };
+    menu_state::apply_to(menu, &MenuState::default()).unwrap();
+    assert_eq!(text(menu), ("Add to Favourites".to_string(), false));
+    let unsaved = MenuState {
+        song_open: true,
+        ..MenuState::default()
+    };
+    menu_state::apply_to(menu, &unsaved).unwrap();
+    assert_eq!(text(menu), ("Add to Favourites".to_string(), false));
+    let saved = MenuState {
+        favourite: Some(false),
+        ..unsaved
+    };
+    menu_state::apply_to(menu, &saved).unwrap();
+    assert_eq!(text(menu), ("Add to Favourites".to_string(), true));
+    let starred = MenuState {
+        favourite: Some(true),
+        ..MenuState::default()
+    };
+    menu_state::apply_to(menu, &starred).unwrap();
+    assert_eq!(text(menu), ("Remove from Favourites".to_string(), true));
+    menu_state::apply_to(menu, &MenuState::default()).unwrap();
+
+    let file = menu
+        .items()
+        .unwrap()
+        .into_iter()
+        .find_map(|kind| match kind {
+            MenuItemKind::Submenu(submenu) if submenu.text().unwrap() == "File" => Some(submenu),
+            _ => None,
+        })
+        .expect("the File menu exists");
+    let ids: Vec<String> = file
+        .items()
+        .unwrap()
+        .iter()
+        .map(|kind| kind.id().as_ref().to_string())
+        .collect();
+    let recent = ids
+        .iter()
+        .position(|id| id == menu::RECENT_MENU_ID)
+        .unwrap();
+    assert_eq!(ids[recent + 1], MenuAction::ToggleFavourite.id());
+}
+
 /// Text and enabled state of the items in File › Open Recent (separators have no text).
 fn recent_items(menu: &Menu<MockRuntime>) -> Vec<(String, bool)> {
     let MenuItemKind::Submenu(recent) = item_by_id(menu, menu::RECENT_MENU_ID) else {
@@ -227,7 +279,7 @@ fn main() {
     open_recent_follows_the_list(app.handle(), &menu);
     println!("test open_recent_follows_the_list ... ok");
 
-    let tests: [MenuTest; 6] = [
+    let tests: [MenuTest; 7] = [
         (
             "features_that_are_off_show_as_coming_soon",
             features_that_are_off_show_as_coming_soon,
@@ -248,6 +300,10 @@ fn main() {
         (
             "check_for_updates_is_always_available",
             check_for_updates_is_always_available,
+        ),
+        (
+            "add_to_favourites_follows_the_shown_item",
+            add_to_favourites_follows_the_shown_item,
         ),
     ];
     for (name, test) in tests {

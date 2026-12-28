@@ -64,6 +64,40 @@ test.describe("song layout (#35)", () => {
       .toBeCloseTo(wide, 0);
   });
 
+  test("the first edit's Edited badge does not wrap the header or move the score (#279)", async ({
+    app,
+  }) => {
+    await openSong(app);
+    const edit = app.getByRole("button", { name: "Edit", exact: true });
+    await edit.click();
+    await settled(app.getByRole("complementary", { name: "Note palette" }));
+    // The star of the open tab is in the toolbar (#279).
+    await expect(
+      app.getByRole("button", { name: "Add Practice Song to Favourites" }),
+    ).toBeVisible();
+    const header = app.getByRole("banner");
+    const before = {
+      header: (await header.boundingBox())!,
+      score: (await scoreRegion(app).boundingBox())!,
+    };
+
+    await scoreRegion(app)
+      .locator(".at-surface svg text")
+      .filter({ hasText: /^\d+$/ })
+      .first()
+      .click({ force: true });
+    await expect(app.getByTestId("edit-cursor-note").first()).toBeVisible();
+    await app.keyboard.press("Delete");
+    await expect(app.getByText("Edited")).toBeAttached();
+
+    const after = {
+      header: (await header.boundingBox())!,
+      score: (await scoreRegion(app).boundingBox())!,
+    };
+    expect(after.header.height).toBeCloseTo(before.header.height, 0);
+    expect(after.score.y).toBeCloseTo(before.score.y, 0);
+  });
+
   test("gives every header toolbar button the same height (#53)", async ({ app }) => {
     await openSong(app);
     const sizes = await app

@@ -1,5 +1,7 @@
 import type { Page } from "@playwright/test";
 
+import features from "../src/lib/features.json" with { type: "json" };
+
 import {
   emitMenuAction,
   expect,
@@ -69,6 +71,106 @@ test.describe("recent songs (#31)", () => {
     await expect(app.getByText(/could not be found/).first()).toBeVisible();
     expect(await app.evaluate(() => window.__recent)).toEqual([]);
     await expect(app.getByRole("heading", { name: "Recent songs" })).toBeHidden();
+  });
+});
+
+/** The names on the Recent cards, top to bottom. */
+const recentNames = (page: Page) =>
+  page
+    .getByRole("heading", { level: 2, name: "Recent songs" })
+    .locator("xpath=ancestor::section[1]")
+    .getByRole("listitem")
+    .evaluateAll((items) =>
+      items.map((item) => item.querySelector("span.truncate")?.textContent ?? ""),
+    );
+
+/** The logo: back to the start screen (the songs stay open). */
+async function goHome(page: Page) {
+  await page.getByRole("button", { name: "Smart Beat", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: /Practice, create/ })).toBeVisible();
+}
+
+test.describe("the order of Recent songs (#275)", () => {
+  test("opening, switching to and saving a tab moves it to the front", async ({ app }) => {
+    await openSong(app);
+    await openSong(app, STRUCTURE_SONG);
+    await expect
+      .poll(() => app.evaluate(() => window.__recent))
+      .toEqual([STRUCTURE_SONG, PRACTICE_SONG]);
+
+    // Switching to the other tab moves it up, in File › Open Recent too.
+    await app
+      .getByRole("navigation", { name: /^Open songs/ })
+      .getByRole("button", { name: "Practice Song", exact: true })
+      .click();
+    await expect
+      .poll(() => app.evaluate(() => window.__recent))
+      .toEqual([PRACTICE_SONG, STRUCTURE_SONG]);
+    await goHome(app);
+    await expect.poll(() => recentNames(app)).toEqual(["practice-song.gp", "structure-song.gp"]);
+
+    // A new tab joins Recent on its first save, at the front.
+    await newSong(app);
+    await app.evaluate(() => (window.__saveResult = "/Users/me/Music/new-tab.gp"));
+    await emitMenuAction(app, "save");
+    await expect
+      .poll(() => app.evaluate(() => window.__recent))
+      .toEqual(["/Users/me/Music/new-tab.gp", PRACTICE_SONG, STRUCTURE_SONG]);
+    await goHome(app);
+    await expect
+      .poll(() => recentNames(app))
+      .toEqual(["new-tab.gp", "practice-song.gp", "structure-song.gp"]);
+  });
+
+  test("tabs and separated songs share one list, the one used last first", async ({ app }) => {
+    test.skip(!features["stem-separation"], "stem-separation is off in src/lib/features.json");
+    // A separated song made before the tabs were opened.
+    await app.addInitScript(() => {
+      const stems = (
+        window as unknown as { __stems: { songs: Record<string, unknown>[]; clock: number } }
+      ).__stems;
+      stems.songs.push({
+        id: "recentorder00000",
+        name: "Older Stems",
+        durationSeconds: 4,
+        sampleRate: 44100,
+        engine: "fast",
+        strongDrums: false,
+        stems: [{ kind: "other", bytes: 192044 }],
+        mono: false,
+        skipped: [],
+        pannedShare: 0.3,
+        bytes: 192044,
+        createdAtMs: (stems.clock += 1000),
+        pinned: false,
+        lastOpened: null,
+        savedPath: null,
+        hasOriginal: true,
+      });
+    });
+    await app.reload();
+    await openSong(app);
+    await goHome(app);
+    // The tab was used after the separated song was made: it comes first.
+    await expect.poll(() => recentNames(app)).toEqual(["practice-song.gp", "Older Stems"]);
+
+    // Opening the separated song moves it to the front.
+    await app.getByRole("button", { name: /^Older Stems/ }).click();
+    await expect(app.getByRole("heading", { level: 1, name: "Older Stems" })).toBeVisible();
+    await goHome(app);
+    await expect.poll(() => recentNames(app)).toEqual(["Older Stems", "practice-song.gp"]);
+
+    // Switching back to the open tab (from the separated song's page, where the tabs show) moves
+    // the tab up again.
+    await app.getByRole("button", { name: /^Older Stems/ }).click();
+    await expect(app.getByRole("heading", { level: 1, name: "Older Stems" })).toBeVisible();
+    await app
+      .getByRole("navigation", { name: /^Open songs/ })
+      .getByRole("button", { name: "Practice Song", exact: true })
+      .click();
+    await waitForScore(app);
+    await goHome(app);
+    await expect.poll(() => recentNames(app)).toEqual(["practice-song.gp", "Older Stems"]);
   });
 });
 

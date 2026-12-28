@@ -59,6 +59,10 @@ pub struct MenuState {
     /// Effects of the note under the edit cursor.
     #[serde(default)]
     pub note_effects: NoteEffects,
+    /// Whether the shown tab or separated song is starred (#279); `None` disables File › Add to
+    /// Favourites (an unsaved tab, or nothing shown).
+    #[serde(default)]
+    pub favourite: Option<bool>,
 }
 
 /// Which of the Note menu's effects the note at the edit cursor has.
@@ -114,6 +118,15 @@ pub fn history_text(action: MenuAction, label: Option<&str>) -> String {
     }
 }
 
+/// "Add to Favourites", or "Remove from Favourites" when the shown item is starred.
+pub fn favourite_text(favourite: Option<bool>) -> &'static str {
+    if favourite == Some(true) {
+        "Remove from Favourites"
+    } else {
+        MenuAction::ToggleFavourite.label()
+    }
+}
+
 /// Whether a check item is on. Every check item has its own flag.
 pub fn is_checked(state: &MenuState, action: MenuAction) -> bool {
     let effects = &state.note_effects;
@@ -160,6 +173,10 @@ pub fn item_states(state: &MenuState) -> Vec<ItemState> {
                     song && state.redo.is_some(),
                 ),
                 MenuAction::RemoveTrack => (action.label().into(), song && state.can_remove_track),
+                MenuAction::ToggleFavourite => (
+                    favourite_text(state.favourite).into(),
+                    state.favourite.is_some(),
+                ),
                 _ if action.needs_note() => (action.label().into(), editing && state.has_note),
                 _ if action.needs_edit_mode() => (action.label().into(), editing),
                 _ => (action.label().into(), song),
@@ -371,6 +388,40 @@ mod tests {
             ..open_song()
         });
         assert!(state_for(&items, MenuAction::RemoveTrack).enabled);
+    }
+
+    #[test]
+    fn add_to_favourites_follows_the_shown_item() {
+        // An unsaved tab, or nothing shown: disabled, whether a song is open or not.
+        for state in [MenuState::default(), open_song()] {
+            let items = item_states(&state);
+            let item = state_for(&items, MenuAction::ToggleFavourite);
+            assert_eq!(
+                (item.text.as_str(), item.enabled),
+                ("Add to Favourites", false)
+            );
+            assert_eq!(item.checked, None);
+        }
+        let items = item_states(&MenuState {
+            favourite: Some(false),
+            ..open_song()
+        });
+        let item = state_for(&items, MenuAction::ToggleFavourite);
+        assert_eq!(
+            (item.text.as_str(), item.enabled),
+            ("Add to Favourites", true)
+        );
+        // A separated song is starred without a song open.
+        let items = item_states(&MenuState {
+            favourite: Some(true),
+            ..MenuState::default()
+        });
+        let item = state_for(&items, MenuAction::ToggleFavourite);
+        assert_eq!(
+            (item.text.as_str(), item.enabled),
+            ("Remove from Favourites", true)
+        );
+        assert!(!state_for(&items, MenuAction::Save).enabled);
     }
 
     #[test]

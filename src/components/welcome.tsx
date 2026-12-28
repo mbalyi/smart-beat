@@ -11,11 +11,12 @@ import {
   PackageOpenIcon,
   UsersIcon,
 } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import { BuiltWith } from "@/components/built-with";
 import { CloudScores } from "@/components/cloud-scores";
 import { CloudStems } from "@/components/cloud-stems";
+import { FavouriteButton } from "@/components/favourite-button";
 import { OptionalAddons } from "@/components/optional-addons";
 import { isEnabled } from "@/lib/features";
 import { SectionKicker } from "@/components/section-kicker";
@@ -28,11 +29,13 @@ import { StemRecentCard } from "@/components/stems/stem-songs";
 import { useCloudFolder } from "@/components/stems/use-cloud-folder";
 import { useStemSongs } from "@/components/stems/use-stem-songs";
 import { FEATURES, type Feature } from "@/components/welcome-features";
+import { tabFavourite, useFavourites } from "@/hooks/use-favourites";
 import { cloudItemName, providerLabel, providerOf } from "@/lib/cloud-items";
 import { tabShareTarget } from "@/lib/cloud-share";
-import type { StemSong } from "@/lib/tauri";
+import { scoreFileStamp, type Favourite, type RecentFile, type StemSong } from "@/lib/tauri";
 import { baseName } from "@/lib/score/format";
 import { cn } from "@/lib/utils";
+import { useShare } from "@/providers/share-context";
 
 /** The file name of a recent entry: a cloud item shows the name remembered when it was opened. */
 function recentName(path: string): string {
@@ -81,8 +84,8 @@ export function Welcome({
   onPracticeTogether?: () => void;
   onNewSong: () => void;
   onShowShortcuts: () => void;
-  /** Recently opened songs (paths), most recent first. */
-  recent?: string[];
+  /** Recently used songs with their times, most recent first (#275). */
+  recent?: readonly RecentFile[];
   onOpenRecent?: (path: string) => void;
   /** Opens a tab from the linked cloud folder; the Cloud section is left out without it. */
   onOpenCloud?: (path: string) => void;
@@ -100,6 +103,14 @@ export function Welcome({
   const cloudFolder = useCloudFolder(onOpenStemSong !== undefined);
   // Separated songs and recent songs share one grid (see `recentEntries` for the order).
   const entries = recentEntries(onOpenRecent ? recent : [], stems.songs);
+  const favourites = useFavourites();
+  // Tabs need a way to open them, separated songs the stem library.
+  // A starred separated song waits for the library list: before it is read (or when it can't
+  // be), a song missing from it is not known to be gone (#279).
+  const starred = favourites.items.filter((item) =>
+    item.kind === "tab" ? onOpenRecent !== undefined : onOpenStemSong !== undefined && stems.loaded,
+  );
+  const missingTabs = useMissingFiles(starred);
   return (
     <div className="mx-auto flex w-full max-w-[1536px] flex-col gap-14 px-4 pt-4 pb-10 sm:px-6 sm:pt-6 sm:pb-14 lg:px-8 lg:pt-8">
       {/* The space above the title equals the page's side padding (the container's padding). */}
@@ -204,6 +215,57 @@ export function Welcome({
         </p>
       </section>
 
+      {starred.length > 0 && (
+        <section aria-labelledby="favourites-title" className="flex flex-col gap-3">
+          <SectionKicker as="h2" id="favourites-title">
+            Favourites
+          </SectionKicker>
+          <ul className="grid gap-3 sm:grid-cols-2">
+            {starred.map((item, index) => {
+              if (item.kind === "tab") {
+                return (
+                  <li key={`tab:${item.path}`} className="relative min-w-0">
+                    {missingTabs.has(item.path) ? (
+                      <MissingCard
+                        item={item}
+                        name={recentName(item.path)}
+                        onRemove={() => void favourites.set(item, false)}
+                      />
+                    ) : (
+                      <TabCard
+                        path={item.path}
+                        index={index}
+                        onOpen={(path) => onOpenRecent?.(path)}
+                      />
+                    )}
+                  </li>
+                );
+              }
+              const song = stems.songs.find((s) => s.id === item.id);
+              return (
+                <li key={`stem:${item.id}`} className="min-w-0">
+                  {song ? (
+                    <StemRecentCard
+                      song={song}
+                      index={index}
+                      onOpen={(opened) => onOpenStemSong?.(opened)}
+                      onDelete={stems.remove}
+                      cloudFolder={cloudFolder}
+                    />
+                  ) : (
+                    <MissingCard
+                      item={item}
+                      name="Separated song"
+                      onRemove={() => void favourites.set(item, false)}
+                    />
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
       {entries.length > 0 && (
         <section aria-labelledby="recent-title" className="flex flex-col gap-3">
           <SectionKicker as="h2" id="recent-title">
@@ -223,42 +285,10 @@ export function Welcome({
                 </li>
               ) : (
                 <li key={entry.path} className="relative min-w-0">
-                  <button
-                    type="button"
-                    className={cn(
-                      "group flex min-h-[76px] w-full min-w-0 items-center gap-3.5 overflow-hidden rounded-2xl border bg-card py-3 pr-14 pl-4 text-left transition-[border-color,background-color,transform] duration-150 outline-none hover:-translate-y-0.5 hover:bg-muted focus-visible:-translate-y-0.5 focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none motion-reduce:hover:translate-y-0",
-                      index % 2 === 0
-                        ? "hover:border-brand-yellow/60 focus-visible:border-brand-yellow/60"
-                        : "hover:border-brand/60 focus-visible:border-brand/60",
-                    )}
-                    onClick={() => onOpenRecent?.(entry.path)}
-                    title={providerOf(entry.path) ? recentName(entry.path) : entry.path}
-                  >
-                    <FileMusicIcon
-                      className={cn(
-                        "size-[22px] shrink-0",
-                        index % 2 === 0 ? "text-brand-yellow" : "text-brand",
-                      )}
-                      aria-hidden="true"
-                    />
-                    <span className="flex min-w-0 flex-col gap-0.5">
-                      <span className="truncate text-[17px] font-bold">
-                        {recentName(entry.path)}
-                      </span>
-                      <span className="flex items-center gap-1.5 truncate text-sm text-muted-foreground">
-                        {providerOf(entry.path) && (
-                          <CloudProviderLogo
-                            provider={providerOf(entry.path)!}
-                            className="h-3.5 w-auto max-w-5 shrink-0"
-                          />
-                        )}
-                        <span className="truncate">{folderOf(entry.path)}</span>
-                      </span>
-                    </span>
-                  </button>
-                  <ShareButton
-                    target={tabShareTarget(entry.path, recentName(entry.path))}
-                    className="absolute top-1/2 right-2 -translate-y-1/2"
+                  <TabCard
+                    path={entry.path}
+                    index={index}
+                    onOpen={(path) => onOpenRecent?.(path)}
                   />
                 </li>
               ),
@@ -310,6 +340,129 @@ export function Welcome({
 
       <BuiltWith onShowLicenses={onShowLicenses} />
       {isEnabled("audio-2-tab") || isEnabled("muscriptor-record") ? <OptionalAddons /> : null}
+    </div>
+  );
+}
+
+/**
+ * The local tabs among `items` whose file is gone (a cloud tab is never reported: it is only
+ * known missing once opening it fails). Checked when the list changes.
+ */
+function useMissingFiles(items: readonly Favourite[]): ReadonlySet<string> {
+  const paths = items
+    .flatMap((item) => (item.kind === "tab" && !providerOf(item.path) ? [item.path] : []))
+    .join("\n");
+  const [missing, setMissing] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    if (!paths) return;
+    let alive = true;
+    void Promise.all(
+      paths.split("\n").map((path) =>
+        scoreFileStamp(path).then(
+          (stamp) => (stamp === null ? path : null),
+          () => null, // unreadable is not gone
+        ),
+      ),
+    ).then((gone) => {
+      if (alive) setMissing(new Set(gone.filter((path) => path !== null)));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [paths]);
+  return missing;
+}
+
+/**
+ * A tab card of the Recent and Favourites grids: opens the song; the star and the share icon sit
+ * beside it. `index` is its place in the grid, which sets the hover colour.
+ */
+function TabCard({
+  path,
+  index,
+  onOpen,
+}: {
+  path: string;
+  index: number;
+  onOpen: (path: string) => void;
+}) {
+  const provider = providerOf(path);
+  const share = useShare();
+  return (
+    <>
+      <button
+        type="button"
+        className={cn(
+          share ? "pr-24" : "pr-14",
+          "group flex min-h-[76px] w-full min-w-0 items-center gap-3.5 overflow-hidden rounded-2xl border bg-card py-3 pl-4 text-left transition-[border-color,background-color,transform] duration-150 outline-none hover:-translate-y-0.5 hover:bg-muted focus-visible:-translate-y-0.5 focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none motion-reduce:hover:translate-y-0",
+          index % 2 === 0
+            ? "hover:border-brand-yellow/60 focus-visible:border-brand-yellow/60"
+            : "hover:border-brand/60 focus-visible:border-brand/60",
+        )}
+        onClick={() => onOpen(path)}
+        title={provider ? recentName(path) : path}
+      >
+        <FileMusicIcon
+          className={cn(
+            "size-[22px] shrink-0",
+            index % 2 === 0 ? "text-brand-yellow" : "text-brand",
+          )}
+          aria-hidden="true"
+        />
+        <span className="flex min-w-0 flex-col gap-0.5">
+          <span className="truncate text-[17px] font-bold">{recentName(path)}</span>
+          <span className="flex items-center gap-1.5 truncate text-sm text-muted-foreground">
+            {provider && (
+              <CloudProviderLogo provider={provider} className="h-3.5 w-auto max-w-5 shrink-0" />
+            )}
+            <span className="truncate">{folderOf(path)}</span>
+          </span>
+        </span>
+      </button>
+      {/* Siblings of the card's button (a button can't hold a button), over its right end. */}
+      <FavouriteButton
+        item={tabFavourite(path)}
+        name={recentName(path)}
+        className={cn("absolute top-1/2 -translate-y-1/2", share ? "right-12" : "right-2")}
+      />
+      <ShareButton
+        target={tabShareTarget(path, recentName(path))}
+        className="absolute top-1/2 right-2 -translate-y-1/2"
+      />
+    </>
+  );
+}
+
+/** A favourite whose file (or separated song) is gone: it can only be taken out of the list. */
+function MissingCard({
+  item,
+  name,
+  onRemove,
+}: {
+  item: Favourite;
+  name: string;
+  onRemove: () => void;
+}) {
+  return (
+    <div
+      className="flex min-h-[76px] min-w-0 items-center gap-3.5 rounded-2xl border border-dashed bg-card py-3 pr-2 pl-4"
+      data-testid="missing-favourite"
+    >
+      <FileMusicIcon className="size-[22px] shrink-0 text-muted-foreground" aria-hidden="true" />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="truncate text-[17px] font-bold">{name}</span>
+        <span className="truncate text-sm text-muted-foreground">
+          {item.kind === "tab" ? "The file is missing" : "No longer in the stem library"}
+        </span>
+      </span>
+      <Button
+        variant="outline"
+        size="sm"
+        aria-label={`Remove ${name} from Favourites`}
+        onClick={onRemove}
+      >
+        Remove
+      </Button>
     </div>
   );
 }

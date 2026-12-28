@@ -32,6 +32,7 @@ export type MenuAction =
   | "import-audio"
   | "record-to-tab"
   | "clear-recent"
+  | "toggle-favourite"
   | "save"
   | "save-as"
   | "export-all"
@@ -120,6 +121,9 @@ export const OPEN_EXTERNAL_FILE_EVENT = "open-external-file";
 
 /** Mirrors `RECENT_CHANGED_EVENT` in `src-tauri/src/menu.rs`: payload is the new list. */
 export const RECENT_CHANGED_EVENT = "recent-changed";
+
+/** Mirrors `FAVOURITES_CHANGED_EVENT` in `src-tauri/src/favourites.rs`: payload is the new list. */
+export const FAVOURITES_CHANGED_EVENT = "favourites-changed";
 
 /** Mirrors `AppInfo` in `src-tauri/src/commands.rs`. */
 export interface AppInfo {
@@ -709,6 +713,11 @@ export interface MenuState {
   /** A note is under the edit cursor (or selected): the Note menu applies. */
   hasNote: boolean;
   noteEffects: NoteEffectFlags;
+  /**
+   * Whether the shown tab or separated song is starred (#279); null (or left out) disables
+   * File › Add to Favourites: an unsaved tab, or nothing shown.
+   */
+  favourite?: boolean | null;
 }
 
 /** Mirrors `NoteEffects` in `src-tauri/src/menu_state.rs`: the Note menu's check marks. */
@@ -1046,6 +1055,42 @@ export const canExportM4a = ({ os }: Pick<AppInfo, "os">) => os === "macos" || o
 export async function loadRecentFiles(): Promise<string[]> {
   if (!isTauri()) return [];
   return invoke<string[]>("load_recent_files");
+}
+
+/** Mirrors `RecentEntry` in `src-tauri/src/recent.rs`: a recent song and when it was last used. */
+export interface RecentFile {
+  path: string;
+  /** Milliseconds since the epoch: opened, saved or switched to. */
+  openedAt: number;
+}
+
+/** The recently used songs with their times, most recent first. Empty in a browser. */
+export async function loadRecentEntries(): Promise<RecentFile[]> {
+  if (!isTauri()) return [];
+  return invoke<RecentFile[]>("load_recent_entries");
+}
+
+/** Mirrors `Favourite` in `src-tauri/src/favourites.rs`: a starred tab (by path) or separated song. */
+export type Favourite = { kind: "tab"; path: string } | { kind: "stem"; id: string };
+
+/** The starred songs, the most recently starred first. Empty in a browser. */
+export async function loadFavourites(): Promise<Favourite[]> {
+  if (!isTauri()) return [];
+  return invoke<Favourite[]>("load_favourites");
+}
+
+/** Stars (`on`) or unstars a song and returns the new list. No-op in a browser. */
+export async function setFavourite(item: Favourite, on: boolean): Promise<Favourite[]> {
+  if (!isTauri()) return [];
+  return invoke<Favourite[]>("set_favourite", { item, on });
+}
+
+/** Subscribes to changes of the favourites (from any window or the menu). */
+export async function onFavouritesChanged(
+  handler: (items: Favourite[]) => void,
+): Promise<UnlistenFn> {
+  if (!isTauri()) return () => {};
+  return listen<Favourite[]>(FAVOURITES_CHANGED_EVENT, (event) => handler(event.payload));
 }
 
 /** Remembers a song as the most recent one. No-op in a browser. */

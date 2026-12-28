@@ -37,6 +37,7 @@ pub enum MenuAction {
     ImportAudio,
     RecordToTab,
     ClearRecent,
+    ToggleFavourite,
     Save,
     SaveAs,
     ExportAll,
@@ -117,7 +118,7 @@ pub enum MenuAction {
 }
 
 impl MenuAction {
-    pub const ALL: [Self; 83] = [
+    pub const ALL: [Self; 84] = [
         Self::NewSong,
         Self::Open,
         Self::OpenCloud,
@@ -127,6 +128,7 @@ impl MenuAction {
         Self::ImportAudio,
         Self::RecordToTab,
         Self::ClearRecent,
+        Self::ToggleFavourite,
         Self::Save,
         Self::SaveAs,
         Self::ExportAll,
@@ -215,6 +217,7 @@ impl MenuAction {
             Self::ImportAudio => "ai.import-audio",
             Self::RecordToTab => "ai.record-to-tab",
             Self::ClearRecent => "file.clear-recent",
+            Self::ToggleFavourite => "file.toggle-favourite",
             Self::Save => "file.save",
             Self::SaveAs => "file.save-as",
             Self::ExportAll => "file.export-all",
@@ -304,6 +307,7 @@ impl MenuAction {
             | Self::OpenCloud
             | Self::CloudLibrary
             | Self::ClearRecent
+            | Self::ToggleFavourite
             | Self::Save
             | Self::SaveAs
             | Self::ExportAll
@@ -391,6 +395,8 @@ impl MenuAction {
             Self::ImportAudio => "Import from Audio",
             Self::RecordToTab => "Record to Tab",
             Self::ClearRecent => "Clear Menu",
+            // The UI state turns it into "Remove from Favourites" (see `menu_state`).
+            Self::ToggleFavourite => "Add to Favourites",
             Self::Save => "Save",
             Self::SaveAs => "Save As",
             Self::ExportAll => "All Formats",
@@ -532,6 +538,7 @@ impl MenuAction {
             | Self::Licenses
             | Self::CheckForUpdates
             | Self::ClearRecent
+            | Self::ToggleFavourite
             | Self::ExportAll
             | Self::ExportGp
             | Self::ExportGp5
@@ -630,6 +637,7 @@ impl MenuAction {
             self,
             Self::Undo
                 | Self::Redo
+                | Self::ToggleFavourite
                 | Self::Save
                 | Self::SaveAs
                 | Self::ExportAll
@@ -812,6 +820,7 @@ fn file_menu<'a, R: Runtime>(
     open_cloud: &MenuItem<R>,
     cloud_library: &MenuItem<R>,
     recent: &Submenu<R>,
+    favourite: &MenuItem<R>,
 ) -> SubmenuBuilder<'a, R, AppHandle<R>> {
     SubmenuBuilder::new(app, "File")
         .item(new_song)
@@ -819,6 +828,7 @@ fn file_menu<'a, R: Runtime>(
         .item(open_cloud)
         .item(cloud_library)
         .item(recent)
+        .item(favourite)
 }
 
 /// The AI menu: the two model dialogs (Record to tab, Stem separation), the AI features that are out (each only while its feature
@@ -895,6 +905,8 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let recent = Submenu::with_id(app, RECENT_MENU_ID, "Open Recent", true)?;
     fill_recent_menu(app, &recent, &app.state::<RecentStore>().load())?;
     app.manage(RecentMenu(recent.clone()));
+    // Disabled until a saved tab or a separated song is shown (see `menu_state`).
+    let favourite = item(app, ToggleFavourite)?;
     let mut export = SubmenuBuilder::new(app, "Export")
         .item(&item(app, ExportAll)?)
         .separator()
@@ -941,26 +953,42 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             .build()?;
         menu = menu.item(&app_menu);
 
-        file_menu(app, &new_song, &open, &open_cloud, &cloud_library, &recent)
-            .separator()
-            .item(&item(app, Save)?)
-            .item(&item(app, SaveAs)?)
-            .item(&export)
-            .item(&item(app, Print)?)
-            .separator()
-            .close_window()
-            .build()?
+        file_menu(
+            app,
+            &new_song,
+            &open,
+            &open_cloud,
+            &cloud_library,
+            &recent,
+            &favourite,
+        )
+        .separator()
+        .item(&item(app, Save)?)
+        .item(&item(app, SaveAs)?)
+        .item(&export)
+        .item(&item(app, Print)?)
+        .separator()
+        .close_window()
+        .build()?
     } else {
-        file_menu(app, &new_song, &open, &open_cloud, &cloud_library, &recent)
-            .separator()
-            .item(&item(app, Save)?)
-            .item(&item(app, SaveAs)?)
-            .item(&export)
-            .item(&item(app, Print)?)
-            .separator()
-            .item(&item(app, CloseWindow)?)
-            .item(&item(app, Quit)?)
-            .build()?
+        file_menu(
+            app,
+            &new_song,
+            &open,
+            &open_cloud,
+            &cloud_library,
+            &recent,
+            &favourite,
+        )
+        .separator()
+        .item(&item(app, Save)?)
+        .item(&item(app, SaveAs)?)
+        .item(&export)
+        .item(&item(app, Print)?)
+        .separator()
+        .item(&item(app, CloseWindow)?)
+        .item(&item(app, Quit)?)
+        .build()?
     };
 
     // Undo and Redo are custom items: they undo score edits (the UI falls back

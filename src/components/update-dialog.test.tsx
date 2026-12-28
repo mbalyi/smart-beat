@@ -8,7 +8,8 @@ import { renderWithProviders } from "@/test/render";
 const info = {
   currentVersion: "0.1.0",
   version: "0.2.0",
-  notes: "### Added\n- Update dialog.\n- <b>Not markup</b>",
+  notes:
+    "### Added\n- Update dialog with **Markdown** notes.\n- <b>Not markup</b>\n- See [#282](https://github.com/mbalyi/smart-beat/issues/282).",
 };
 
 function renderDialog(state: UpdaterState, overrides: Partial<Updater> = {}) {
@@ -23,25 +24,50 @@ function renderDialog(state: UpdaterState, overrides: Partial<Updater> = {}) {
   return { updater, ...renderWithProviders(<UpdateDialog updater={updater} />) };
 }
 
+/** The buttons of the pinned footer, in reading order. */
+function footerButtons(dialog: HTMLElement) {
+  const footer = dialog.querySelector<HTMLElement>("[data-slot=dialog-footer]")!;
+  return within(footer)
+    .queryAllByRole("button")
+    .map((button) => button.textContent);
+}
+
 describe("UpdateDialog", () => {
-  it("shows both versions and the release notes of an available update", async () => {
+  it("shows the title picture, both versions and the release notes as Markdown", async () => {
     renderDialog({ status: "available", info });
 
     const dialog = screen.getByRole("dialog", { name: "Update available" });
+    expect(within(dialog).getByTestId("update-logo")).toHaveAttribute("alt", "");
     expect(within(dialog).getByText("Installed version")).toBeInTheDocument();
     expect(within(dialog).getByText("0.1.0")).toBeInTheDocument();
     expect(within(dialog).getByText("Available version")).toBeInTheDocument();
     expect(within(dialog).getByText("0.2.0")).toBeInTheDocument();
+
     const notes = within(dialog).getByRole("region", { name: "Release notes" });
-    expect(notes).toHaveTextContent("- Update dialog.");
-    // Notes are text, never markup.
+    expect(within(notes).getByRole("heading", { name: "Added" })).toBeInTheDocument();
+    expect(within(notes).getByText("Markdown").tagName).toBe("STRONG");
+    expect(within(notes).getAllByRole("listitem")).toHaveLength(3);
+    expect(within(notes).getByRole("link", { name: "#282" })).toHaveAttribute(
+      "href",
+      "https://github.com/mbalyi/smart-beat/issues/282",
+    );
+    // Raw HTML in the notes is dropped, never rendered.
     expect(notes.querySelector("b")).toBeNull();
-    expect(notes).toHaveTextContent("<b>Not markup</b>");
+    expect(notes).not.toHaveTextContent("<b>");
     await expectNoA11yViolations();
   });
 
-  it("offers Later and Download & Install, and installs only when asked", async () => {
+  it("only the body scrolls, and it can be reached by keyboard", () => {
+    renderDialog({ status: "available", info });
+    const body = screen.getByRole("region", { name: "Update details" });
+    expect(body).toHaveAttribute("data-slot", "dialog-body");
+    expect(body).toHaveAttribute("tabindex", "0");
+  });
+
+  it("offers Later on the left and Download & Install on the right, and installs only when asked", async () => {
     const { user, updater } = renderDialog({ status: "available", info });
+    const dialog = screen.getByRole("dialog");
+    expect(footerButtons(dialog)).toEqual(["Later", "Download & Install"]);
 
     expect(updater.install).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Later" }));
@@ -70,11 +96,15 @@ describe("UpdateDialog", () => {
       progress: { downloaded: 1024 * 1024, total: 4 * 1024 * 1024 },
     });
 
+    const dialog = screen.getByRole("dialog", { name: "Downloading the update" });
+    expect(within(dialog).getByTestId("update-logo")).toBeInTheDocument();
     const bar = screen.getByRole("progressbar", { name: "Download progress" });
     expect(bar).toHaveAttribute("value", String(1024 * 1024));
     expect(bar).toHaveAttribute("max", String(4 * 1024 * 1024));
     expect(screen.getByText("1.0 MB of 4.0 MB (25%)")).toBeInTheDocument();
+    // No close button in the corner and nothing to click in the footer.
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(dialog).toHaveTextContent("Keep Smart Beat open.");
 
     await user.keyboard("{Escape}");
     fireEvent.pointerDown(document.body);
@@ -89,21 +119,28 @@ describe("UpdateDialog", () => {
     expect(bar).not.toHaveAttribute("value");
   });
 
-  it("announces the installation", async () => {
-    renderDialog({ status: "installing", info });
+  it("announces the installation, and cannot be closed", async () => {
+    const { user, updater } = renderDialog({ status: "installing", info });
+    expect(screen.getByRole("dialog", { name: "Installing the update" })).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("Installing version 0.2.0…");
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    expect(updater.dismiss).not.toHaveBeenCalled();
     await expectNoA11yViolations();
   });
 
-  it("reports that the app is up to date, with its version", async () => {
+  it("reports that the app is up to date, with its version, without the update picture", async () => {
     const { user, updater } = renderDialog({ status: "up-to-date", version: "0.1.0" });
 
     const dialog = screen.getByRole("dialog", { name: "You're up to date" });
     expect(dialog).toHaveTextContent("Smart Beat 0.1.0 is the latest version.");
+    expect(within(dialog).queryByTestId("update-logo")).not.toBeInTheDocument();
+    expect(footerButtons(dialog)).toEqual(["Close"]);
     await expectNoA11yViolations();
 
-    await user.click(within(dialog).getByText("Close", { selector: "button" }));
+    const footer = dialog.querySelector<HTMLElement>("[data-slot=dialog-footer]")!;
+    await user.click(within(footer).getByRole("button", { name: "Close" }));
     expect(updater.dismiss).toHaveBeenCalled();
   });
 
@@ -118,7 +155,9 @@ describe("UpdateDialog", () => {
       message: "Could not fetch a valid release JSON.",
     });
 
+    const dialog = screen.getByRole("dialog", { name: "Couldn't update Smart Beat" });
     expect(screen.getByRole("alert")).toHaveTextContent("Could not fetch a valid release JSON.");
+    expect(footerButtons(dialog)).toEqual(["Close", "Try again"]);
     await expectNoA11yViolations();
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(updater.checkNow).toHaveBeenCalledOnce();

@@ -157,9 +157,9 @@ describe("PracticeTogetherDialog: choosing", () => {
     await user.click(screen.getByRole("radio", { name: "Join an existing session" }));
     const join = screen.getByRole("button", { name: "Join the session" });
     expect(join).toBeDisabled();
-    await user.type(screen.getByLabelText("Room code"), "abcd-efgh");
+    await user.type(screen.getByLabelText("Room code"), "abcd-efgh-jkmn-pqrs-tvwx");
     await user.click(join);
-    expect(t.join).toHaveBeenCalledExactlyOnceWith("lan", "abcd-efgh");
+    expect(t.join).toHaveBeenCalledExactlyOnceWith("lan", "ABCD-EFGH-JKMN-PQRS-TVWX");
   });
 
   it("remembers the name as it is typed", async () => {
@@ -190,6 +190,135 @@ describe("PracticeTogetherDialog: choosing", () => {
 
   it("has no accessibility violations", async () => {
     renderDialog(together());
+    await expectNoA11yViolations(screen.getByRole("dialog"));
+  });
+});
+
+describe("PracticeTogetherDialog: the room code (#270)", () => {
+  async function joining(t: PracticeTogether, kind?: "Over the internet") {
+    const view = renderDialog(t);
+    await view.user.click(screen.getByRole("radio", { name: "Join an existing session" }));
+    if (kind) await view.user.click(screen.getByRole("radio", { name: kind }));
+    const field = screen.getByLabelText<HTMLInputElement>("Room code");
+    return { ...view, field, join: screen.getByRole("button", { name: "Join the session" }) };
+  }
+
+  it("puts a hyphen after every 4 characters as a code is typed, none at the end", async () => {
+    const { user, field } = await joining(together());
+    await user.type(field, "abcd");
+    expect(field).toHaveValue("ABCD");
+    await user.type(field, "e");
+    expect(field).toHaveValue("ABCD-E");
+    await user.type(field, "fghjkmnpqrstvwx");
+    expect(field).toHaveValue("ABCD-EFGH-JKMN-PQRS-TVWX");
+  });
+
+  it("joins over the internet with a code typed without hyphens, sent grouped", async () => {
+    const t = together();
+    const { user, field, join } = await joining(t, "Over the internet");
+    await user.type(field, "abcdefgh");
+    expect(field).toHaveValue("ABCD-EFGH");
+    await user.click(join);
+    expect(t.join).toHaveBeenCalledExactlyOnceWith("internet", "ABCD-EFGH");
+    expect(screen.queryByTestId("code-problem")).toBeNull();
+  });
+
+  it("groups a pasted code, with spaces, lower case or the dashes of chat apps", async () => {
+    const t = together();
+    const { user, field, join } = await joining(t);
+    await user.click(field);
+    await user.paste("abcd efgh\u2013jkmn\u2014pqrs tvwx");
+    expect(field).toHaveValue("ABCD-EFGH-JKMN-PQRS-TVWX");
+    await user.click(join);
+    expect(t.join).toHaveBeenCalledExactlyOnceWith("lan", "ABCD-EFGH-JKMN-PQRS-TVWX");
+  });
+
+  it("keeps an already hyphenated code as it is", async () => {
+    const { user, field } = await joining(together(), "Over the internet");
+    await user.type(field, "ABCD-EFGH");
+    expect(field).toHaveValue("ABCD-EFGH");
+  });
+
+  it("keeps the caret after the same character when typing in the middle", async () => {
+    const { user, field } = await joining(together(), "Over the internet");
+    await user.type(field, "abcdfgh");
+    expect(field).toHaveValue("ABCD-FGH");
+    // Between D and the hyphen: E pushes the rest along, and the caret stays right after E.
+    await user.type(field, "e", { initialSelectionStart: 4, initialSelectionEnd: 4 });
+    expect(field).toHaveValue("ABCD-EFGH");
+    expect(field.selectionStart).toBe(6);
+  });
+
+  it("deletes the character before a hyphen when Backspace is pressed right after it", async () => {
+    const { user, field } = await joining(together(), "Over the internet");
+    await user.type(field, "abcdefgh");
+    field.setSelectionRange(5, 5);
+    await user.keyboard("{Backspace}");
+    expect(field).toHaveValue("ABCE-FGH");
+    expect(field.selectionStart).toBe(3);
+    await user.keyboard("{Backspace}");
+    expect(field).toHaveValue("ABEF-GH");
+  });
+
+  it("does not join with a code of the wrong length, and says so next to the field", async () => {
+    const t = together();
+    const { user, field, join } = await joining(t, "Over the internet");
+    await user.type(field, "abcdefg");
+    await user.click(join);
+    expect(t.join).not.toHaveBeenCalled();
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Over the internet codes have 8 letters and digits; this one has 7.",
+    );
+    expect(field).toHaveAccessibleDescription(alert.textContent!);
+    expect(field).toBeInvalid();
+    expect(screen.queryByRole("button", { name: /Switch to/ })).toBeNull();
+    // Fixing the code takes the message away.
+    await user.type(field, "h");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("offers to switch when an internet code is typed on the same network, without switching", async () => {
+    const t = together();
+    const { user, field, join } = await joining(t);
+    await user.type(field, "abcdefgh");
+    await user.click(join);
+    expect(t.join).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This looks like an Over the internet code",
+    );
+    expect(screen.getByRole("radio", { name: "Same network" })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Switch to Over the internet" }));
+    expect(screen.getByRole("radio", { name: "Over the internet" })).toBeChecked();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.click(join);
+    expect(t.join).toHaveBeenCalledExactlyOnceWith("internet", "ABCD-EFGH");
+  });
+
+  it("offers to switch back to the same network for a 20-character code", async () => {
+    const t = together();
+    const { user, field, join } = await joining(t, "Over the internet");
+    await user.type(field, "abcdefghjkmnpqrstvwx");
+    await user.click(join);
+    expect(t.join).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Switch to Same network" }));
+    expect(screen.getByRole("radio", { name: "Same network" })).toBeChecked();
+  });
+
+  it("does not offer the internet when this build cannot use it", async () => {
+    const { user, field, join } = await joining(together({ internetAvailable: false }));
+    await user.type(field, "abcdefgh");
+    await user.click(join);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This looks like an Over the internet code",
+    );
+    expect(screen.queryByRole("button", { name: /Switch to/ })).toBeNull();
+  });
+
+  it("has no accessibility violations while it shows a problem", async () => {
+    const { user, field, join } = await joining(together());
+    await user.type(field, "abcdefgh");
+    await user.click(join);
     await expectNoA11yViolations(screen.getByRole("dialog"));
   });
 });

@@ -13,6 +13,7 @@ import {
   ZoomOutIcon,
 } from "lucide-react";
 
+import { FavouriteButton } from "@/components/favourite-button";
 import { LcdDisplay } from "@/components/shell/lcd-display";
 import { TransportButtons } from "@/components/shell/transport-buttons";
 import { Badge } from "@/components/ui/badge";
@@ -21,6 +22,7 @@ import { EDIT_PRESSED } from "@/components/ui/mixer-toggle-styles";
 import { ControlTip } from "@/components/ui/tip";
 import { Toggle } from "@/components/ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { tabFavourite } from "@/hooks/use-favourites";
 import type { Layout, PlaybackPosition } from "@/lib/score/player";
 import { cn } from "@/lib/utils";
 import { ZOOM_STEPS } from "@/lib/score/zoom";
@@ -60,6 +62,7 @@ export function WorkspaceToolbar({
   onZoomChange,
   onOpen,
   actions,
+  favourite,
   record,
   together,
   editing,
@@ -110,6 +113,8 @@ export function WorkspaceToolbar({
   onOpen: () => void;
   /** File and tools menus. */
   actions?: ReactNode;
+  /** The saved song's file, for its star (#279); left out for a song that is not saved. */
+  favourite?: { path: string; name: string };
   /** The Record to Tab button, after the undo and redo buttons and the "Edited" badge. */
   record?: ReactNode;
   /** Practice together: the sync-quality chip beside the Record button (#158). */
@@ -400,6 +405,18 @@ export function WorkspaceToolbar({
           {practice}
           {/* The practice mix (#83); no room for it in the smallest windows. */}
           {practiceMix && <div className="max-sm:hidden">{practiceMix}</div>}
+          {/* The song's star (#279), at the end of this row: in the header's row it made the first
+              edit's "Edited" badge wrap the controls onto a second line at 1280 px. Below sm it
+              would add a row of its own; File › Add to Favourites remains there. */}
+          {favourite && (
+            <FavouriteButton
+              item={tabFavourite(favourite.path)}
+              name={favourite.name}
+              size="icon-sm"
+              variant="outline"
+              className="ml-auto max-sm:hidden"
+            />
+          )}
         </div>
       </header>
     </>

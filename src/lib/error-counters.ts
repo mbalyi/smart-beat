@@ -73,7 +73,7 @@ const AREA_RULES: ReadonlyArray<readonly [ErrorArea, RegExp]> = [
   ],
   [
     "file",
-    /^take_pending_|^(read_score_file|write_score_file|score_file_stamp|load_recent_files|add_recent_file|remove_recent_file|clear_recent_files)$/,
+    /^take_pending_|^(read_score_file|write_score_file|score_file_stamp|load_recent_files|load_recent_entries|add_recent_file|remove_recent_file|clear_recent_files|load_favourites|set_favourite)$/,
   ],
   [
     "settings",

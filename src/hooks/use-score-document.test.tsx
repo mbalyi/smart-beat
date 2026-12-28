@@ -461,3 +461,71 @@ describe("useScoreDocuments: cloud items (#187)", () => {
     expect((await screen.findAllByText(message)).length).toBeGreaterThan(0);
   });
 });
+
+describe("useScoreDocuments: the order of Recent (#275)", () => {
+  it("puts a new song in Recent on its first save, and a Save As path too", async () => {
+    const calls = mockTauri();
+    const { result } = setup();
+    await act(() => result.current.newSong());
+    const id = result.current.song!.id;
+    expect(backend.recent).toEqual([]);
+
+    await act(async () => {
+      result.current.markSaved(id, { name: "new.gp", path: "/songs/new.gp", fileKey: "k1" });
+    });
+    await waitFor(() => expect(backend.recent).toEqual(["/songs/new.gp"]));
+
+    // Saving again to the same file changes nothing.
+    const adds = () => calls.filter((c) => c.cmd === "add_recent_file").length;
+    expect(adds()).toBe(1);
+    await act(async () => {
+      result.current.markSaved(id, { name: "new.gp", path: "/songs/new.gp", fileKey: "k2" });
+    });
+    expect(adds()).toBe(1);
+
+    // Save As: the new path goes to the front, the old one stays.
+    await act(async () => {
+      result.current.markSaved(id, { name: "copy.gp", path: "/songs/copy.gp", fileKey: "k3" });
+    });
+    await waitFor(() => expect(backend.recent).toEqual(["/songs/copy.gp", "/songs/new.gp"]));
+    expect(result.current.recentsVersion).toBeGreaterThan(0);
+  });
+
+  it("moves a tab to the front when it is switched to, unless it is there already", async () => {
+    const calls = mockTauri();
+    const OTHER = "/songs/other.gp";
+    backend.files.set(SONG, fixtureBytes("practice-song.gp"));
+    backend.files.set(OTHER, fixtureBytes("practice-song.gp"));
+    const { result } = setup();
+    await act(() => result.current.openPath(SONG));
+    const first = result.current.song!.id;
+    await act(() => result.current.openPath(OTHER));
+    expect(backend.recent).toEqual([OTHER, SONG]);
+
+    await act(async () => result.current.activate(first));
+    await waitFor(() => expect(backend.recent).toEqual([SONG, OTHER]));
+
+    // Already first: no new stamp.
+    const adds = () => calls.filter((c) => c.cmd === "add_recent_file").length;
+    const before = adds();
+    await act(async () => result.current.activate(first));
+    expect(adds()).toBe(before);
+
+    // After a separated song was used, switching back stamps the tab again.
+    act(() => result.current.otherUsed());
+    await act(async () => result.current.activate(first));
+    await waitFor(() => expect(adds()).toBe(before + 1));
+
+    // Opening an open song again shows its tab and moves it up.
+    await act(() => result.current.openPath(OTHER));
+    await waitFor(() => expect(backend.recent).toEqual([OTHER, SONG]));
+  });
+
+  it("does not put an unsaved tab in Recent when it is switched to", async () => {
+    const calls = mockTauri();
+    const { result } = setup();
+    await act(() => result.current.newSong());
+    await act(async () => result.current.activate(result.current.song!.id));
+    expect(calls.some((c) => c.cmd === "add_recent_file")).toBe(false);
+  });
+});

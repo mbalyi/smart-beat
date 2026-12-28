@@ -247,7 +247,8 @@ test.describe("Practice together", () => {
           window.__ipcCalls.filter((c) => c.cmd === "practice_join").map((c) => c.args),
         ),
       )
-      .toEqual([{ code: "abcd-efgh-jkmn-pqrs-tvwx" }]);
+      // The field groups the code and puts it in upper case as it is typed (#270).
+      .toEqual([{ code: "ABCD-EFGH-JKMN-PQRS-TVWX" }]);
     // The guest says hello at once; the host says no.
     await expect
       .poll(() => app.evaluate(() => window.__practiceTogether.sentOf("hello").length))

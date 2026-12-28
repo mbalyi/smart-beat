@@ -4,8 +4,12 @@ import { Welcome } from "@/components/welcome";
 import { FEATURES } from "@/components/welcome-features";
 import { isEnabled } from "@/lib/features";
 import { expectNoA11yViolations } from "@/test/axe";
-import { backend, mockTauri, STEM_SONG } from "@/test/tauri";
+import { backend, mockTauri, OLD_RECENT_MS, STEM_SONG } from "@/test/tauri";
 import { renderWithProviders } from "@/test/render";
+
+/** Recent songs as `load_recent_entries` lists them: newest first, one ms apart. */
+const files = (...paths: string[]) =>
+  paths.map((path, index) => ({ path, openedAt: OLD_RECENT_MS - index }));
 
 function renderWelcome() {
   const onImportAudio = vi.fn();
@@ -299,11 +303,11 @@ describe("Welcome: the tour", () => {
 });
 
 describe("Welcome: recent songs", () => {
-  const recent = [
+  const recent = files(
     "/Users/me/Songs/riff.gp5",
     "/Users/me/Songs/solo.gp",
     "C:\\Music\\tabs\\intro.gp4",
-  ];
+  );
 
   it("shows nothing without recent songs", () => {
     renderWelcome();
@@ -324,9 +328,9 @@ describe("Welcome: recent songs", () => {
     );
 
     expect(screen.getByRole("heading", { level: 2, name: "Recent songs" })).toBeInTheDocument();
-    const riff = screen.getByRole("button", { name: /riff\.gp5/ });
+    const riff = screen.getByRole("button", { name: /^riff\.gp5/ });
     expect(riff).toHaveTextContent("Songs");
-    expect(screen.getByRole("button", { name: /intro\.gp4/ })).toHaveTextContent("tabs");
+    expect(screen.getByRole("button", { name: /^intro\.gp4/ })).toHaveTextContent("tabs");
     await user.click(riff);
     expect(onOpenRecent).toHaveBeenCalledWith("/Users/me/Songs/riff.gp5");
   });
@@ -391,12 +395,12 @@ describe("Welcome: recent cloud songs (#187)", () => {
         onOpenFile={vi.fn()}
         onNewSong={vi.fn()}
         onShowShortcuts={vi.fn()}
-        recent={["drive:abc"]}
+        recent={files("drive:abc")}
         onOpenRecent={onOpenRecent}
       />,
     );
 
-    const card = screen.getByRole("button", { name: /riff\.gp/ });
+    const card = screen.getByRole("button", { name: /^riff\.gp/ });
     expect(card).toHaveTextContent("Google Drive");
     const logo = card.querySelector("img");
     expect(logo).toHaveAttribute("aria-hidden", "true");
@@ -541,7 +545,7 @@ describe("Welcome: stem separation (#186)", () => {
     expect(backend.stemSongs.map((song) => song.name)).toEqual(["Blue Hour"]);
   });
 
-  it("puts the separated songs before the recent songs, the one used last first", async () => {
+  it("mixes separated songs and tabs in one list, the one used last first (#275)", async () => {
     mockTauri();
     backend.stemSongs = [
       { ...STEM_SONG, name: "Old", id: "a1", createdAtMs: 1_000, lastOpened: null },
@@ -554,7 +558,10 @@ describe("Welcome: stem separation (#186)", () => {
         onNewSong={vi.fn()}
         onShowShortcuts={vi.fn()}
         onOpenStemSong={vi.fn()}
-        recent={["/Songs/riff.gp5", "/Songs/solo.gp5"]}
+        recent={[
+          { path: "/Songs/riff.gp5", openedAt: 10_000 },
+          { path: "/Songs/solo.gp5", openedAt: 1_500 },
+        ]}
         onOpenRecent={vi.fn()}
       />,
     );
@@ -563,7 +570,7 @@ describe("Welcome: stem separation (#186)", () => {
     const names = within(section)
       .getAllByRole("listitem")
       .map((item) => item.querySelector("span.truncate")?.textContent);
-    expect(names).toEqual(["Reopened", "Newer", "Old", "riff.gp5", "solo.gp5"]);
+    expect(names).toEqual(["riff.gp5", "Reopened", "Newer", "solo.gp5", "Old"]);
   });
 
   it("marks a saved song with Saved", async () => {
@@ -637,5 +644,133 @@ describe("Welcome: stem separation (#186)", () => {
     const feature = FEATURES.find((f) => f.title === "Stem separation")!;
     expect(feature.status).toBe("beta");
     expect(feature.limits?.length).toBeGreaterThan(2);
+  });
+});
+
+describe("Welcome: Favourites (#279)", () => {
+  const RIFF = "/Users/me/Songs/riff.gp5";
+
+  function renderStarred(extra: Partial<React.ComponentProps<typeof Welcome>> = {}) {
+    return renderWithProviders(
+      <Welcome
+        onOpenFile={vi.fn()}
+        onNewSong={vi.fn()}
+        onShowShortcuts={vi.fn()}
+        onOpenStemSong={vi.fn()}
+        recent={files(RIFF, "/Users/me/Songs/solo.gp")}
+        onOpenRecent={vi.fn()}
+        {...extra}
+      />,
+    );
+  }
+
+  it("has no Favourites section while nothing is starred", async () => {
+    mockTauri();
+    renderStarred();
+    await screen.findByRole("heading", { name: "Recent songs" });
+    expect(screen.queryByRole("heading", { name: "Favourites" })).not.toBeInTheDocument();
+  });
+
+  it("stars a recent song: it shows in Favourites, above Recent songs, and every star follows", async () => {
+    mockTauri();
+    backend.files.set(RIFF, new Uint8Array([1]));
+    const onOpenRecent = vi.fn();
+    const { user } = renderStarred({ onOpenRecent });
+    const star = await screen.findByRole("button", { name: "Add riff.gp5 to Favourites" });
+    expect(star).toHaveAttribute("aria-pressed", "false");
+    await user.click(star);
+
+    const favourites = (await screen.findByRole("heading", { name: "Favourites" })).closest(
+      "section",
+    )!;
+    const recent = screen.getByRole("heading", { name: "Recent songs" }).closest("section")!;
+    // Favourites come first.
+    expect(
+      favourites.compareDocumentPosition(recent) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(within(favourites).getAllByRole("listitem")).toHaveLength(1);
+    // Both stars of the song are on.
+    const stars = screen.getAllByRole("button", { name: "Remove riff.gp5 from Favourites" });
+    expect(stars).toHaveLength(2);
+    stars.forEach((s) => expect(s).toHaveAttribute("aria-pressed", "true"));
+    await user.click(within(favourites).getByRole("button", { name: /^riff\.gp5/ }));
+    expect(onOpenRecent).toHaveBeenCalledWith(RIFF);
+
+    // Unstarring (with the keyboard) empties the section, which goes away.
+    within(favourites).getByRole("button", { name: "Remove riff.gp5 from Favourites" }).focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(screen.queryByRole("heading", { name: "Favourites" })).not.toBeInTheDocument(),
+    );
+    expect(backend.favourites).toEqual([]);
+  });
+
+  it("keeps a favourite that left Recent, and stars separated songs too", async () => {
+    mockTauri();
+    backend.files.set("/Old/gone-from-recent.gp5", new Uint8Array([1]));
+    backend.stemSongs = [STEM_SONG];
+    backend.favourites = [
+      { kind: "tab", path: "/Old/gone-from-recent.gp5" },
+      { kind: "stem", id: STEM_SONG.id },
+    ];
+    renderStarred();
+    const section = (await screen.findByRole("heading", { name: "Favourites" })).closest(
+      "section",
+    )!;
+    await within(section).findByText(STEM_SONG.name);
+    expect(within(section).getByRole("button", { name: /^gone-from-recent\.gp5/ })).toBeVisible();
+    expect(
+      within(section).getByRole("button", { name: `Remove ${STEM_SONG.name} from Favourites` }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("offers to remove a favourite whose file or separated song is gone", async () => {
+    mockTauri();
+    backend.favourites = [
+      { kind: "tab", path: "/Users/me/Songs/deleted.gp5" },
+      { kind: "stem", id: "cccccccccccccccc" },
+    ];
+    const { user } = renderStarred();
+    const section = (await screen.findByRole("heading", { name: "Favourites" })).closest(
+      "section",
+    )!;
+    await within(section).findByText("The file is missing");
+    expect(within(section).getByText("No longer in the stem library")).toBeInTheDocument();
+    await user.click(
+      within(section).getByRole("button", { name: "Remove deleted.gp5 from Favourites" }),
+    );
+    expect(backend.favourites).toEqual([{ kind: "stem", id: "cccccccccccccccc" }]);
+    await user.click(
+      within(section).getByRole("button", { name: "Remove Separated song from Favourites" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("heading", { name: "Favourites" })).not.toBeInTheDocument(),
+    );
+  });
+
+  it("does not call a starred separated song gone before the library is read", async () => {
+    // The library list never arrives (it failed): the song may well still be there.
+    mockTauri({ stems_list: () => Promise.reject(new Error("offline")) });
+    backend.files.set(RIFF, new Uint8Array([1]));
+    backend.favourites = [
+      { kind: "tab", path: RIFF },
+      { kind: "stem", id: STEM_SONG.id },
+    ];
+    renderStarred();
+    const section = (await screen.findByRole("heading", { name: "Favourites" })).closest(
+      "section",
+    )!;
+    await within(section).findByRole("button", { name: /^riff\.gp5/ });
+    expect(within(section).queryByText("No longer in the stem library")).not.toBeInTheDocument();
+    expect(within(section).queryAllByTestId("missing-favourite")).toHaveLength(0);
+  });
+
+  it("has no accessibility violations with a Favourites section", async () => {
+    mockTauri();
+    backend.files.set(RIFF, new Uint8Array([1]));
+    backend.favourites = [{ kind: "tab", path: RIFF }];
+    renderStarred();
+    await screen.findByRole("heading", { name: "Favourites" });
+    await expectNoA11yViolations();
   });
 });

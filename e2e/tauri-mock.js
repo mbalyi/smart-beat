@@ -469,6 +469,14 @@
   window.__quit = { armed: false, allowed: false, confirmed: 0 };
   /** Recently opened songs (see `src-tauri/src/recent.rs`). */
   window.__recent = [];
+  /**
+   * When each recent song was last used, by path (`load_recent_entries`). Stamped from the stem
+   * library's clock, so tabs and separated songs interleave in the order a test used them; a
+   * path a test put in `__recent` without a time is older than every separated song.
+   */
+  window.__recentTimes = {};
+  /** The starred songs, most recently starred first (see `src-tauri/src/favourites.rs`). */
+  window.__favourites = [];
   /** Songs the system asked to open that the page has not collected (`src-tauri/src/open_file.rs`). */
   window.__pendingOpen = [];
   window.__usage = { enabled: true, available: false, noticeSeen: true };
@@ -537,12 +545,46 @@
         return window.__pendingOpen.splice(0);
       case "load_recent_files":
         return window.__recent;
+      case "load_recent_entries":
+        return window.__recent.map((path, index) => ({
+          path,
+          openedAt: window.__recentTimes[path] ?? 1_000_000_000_000 - index,
+        }));
       case "add_recent_file":
         window.__recent = [args.path, ...window.__recent.filter((p) => p !== args.path)].slice(
           0,
           MAX_RECENT,
         );
+        window.__recentTimes[args.path] = window.__stems.clock += 1000;
         return window.__recent;
+      case "load_favourites":
+        return window.__favourites;
+      case "set_favourite": {
+        const same = (f) =>
+          f.kind === args.item.kind &&
+          (f.kind === "tab" ? f.path === args.item.path : f.id === args.item.id);
+        const had = window.__favourites.some(same);
+        if (args.on && !had) window.__favourites = [args.item, ...window.__favourites];
+        if (!args.on && had) window.__favourites = window.__favourites.filter((f) => !same(f));
+        // Starring a separated song pins it (see `src-tauri/src/favourites.rs`).
+        if (args.item.kind === "stem" && args.on !== had) {
+          const song = window.__stems.songs.find((item) => item.id === args.item.id);
+          if (song && args.on && !song.pinned) song.pinned = song.pinnedByFavourite = true;
+          if (song && !args.on && song.pinnedByFavourite)
+            song.pinned = song.pinnedByFavourite = false;
+        }
+        window.__emitTauriEvent("favourites-changed", window.__favourites);
+        return window.__favourites;
+      }
+      // Only whether the file is there matters to the mock (the Favourites section asks).
+      case "score_file_stamp":
+        try {
+          await readScoreFile(args.path);
+          return { modified_ms: 0, hash: "" };
+        } catch (error) {
+          if (error?.kind === "not-found") return null;
+          throw error;
+        }
       case "remove_recent_file":
         window.__recent = window.__recent.filter((p) => p !== args.path);
         return window.__recent;
@@ -622,8 +664,10 @@
         return null;
       case "practice_leave":
         return null;
+      // Off unless a test sets `window.__practiceSignal = { available: true }` before the app
+      // loads (practice-together-room-code.spec.ts, #270).
       case "practice_signal_available":
-        return false;
+        return window.__practiceSignal?.available ?? false;
       case "practice_signal_create":
         return "ABCD-EFGH";
       case "practice_signal_join":

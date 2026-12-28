@@ -12,7 +12,17 @@ import {
   UsersIcon,
   WifiIcon,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  type RefObject,
+} from "react";
 
 import { DirectConnectionHelp } from "@/components/practice-together/direct-connection-help";
 import { OtherNetworks } from "@/components/practice-together/other-networks";
@@ -39,6 +49,15 @@ import { cn } from "@/lib/utils";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { ConnectionKind, PracticeTogether } from "@/hooks/use-practice-together";
 import { MAX_PLAYERS } from "@/lib/practice-together/protocol";
+import {
+  KIND_LABEL,
+  caretAfter,
+  cleanCode,
+  codeCharsBefore,
+  codeProblem,
+  groupCode,
+  type CodeProblem,
+} from "@/lib/practice-together/room-code";
 import { sourceReasonText } from "@/lib/practice-together/source-transfer";
 import {
   QUALITY_CHOICES,
@@ -135,9 +154,11 @@ function ChooseStep({
   const [mode, setMode] = useState<TogetherMode>(initialMode);
   const [kind, setKind] = useState<ConnectionKind>("lan");
   const [code, setCode] = useState("");
+  const [codeIssue, setCodeIssue] = useState<CodeProblem | null>(null);
   const [helping, setHelping] = useState(false);
   const nameId = useId();
   const codeId = useId();
+  const codeIssueId = useId();
   const noInternetId = useId();
   const problem = ended ? together.state?.problem : null;
 
@@ -150,8 +171,15 @@ function ChooseStep({
       setConfirmEnd(true);
       return;
     }
-    if (mode === "host") void together.host(kind);
-    else void together.join(kind, code);
+    if (mode === "host") return void together.host(kind);
+    // A code of the wrong length is not sent: the person is told what is wrong (#270).
+    const issue = codeProblem(kind, code);
+    setCodeIssue(issue);
+    if (!issue) void together.join(kind, groupCode(code));
+  };
+  const chooseKind = (next: ConnectionKind) => {
+    setKind(next);
+    setCodeIssue(null);
   };
 
   if (helping) {
@@ -226,7 +254,7 @@ function ChooseStep({
               spacing={2}
               aria-label="Where are you?"
               value={kind}
-              onValueChange={(value) => value && setKind(value as ConnectionKind)}
+              onValueChange={(value) => value && chooseKind(value as ConnectionKind)}
               className="flex-wrap gap-2"
             >
               <ToggleGroupItem value="lan" className={CHOICE}>
@@ -269,16 +297,34 @@ function ChooseStep({
                 <label htmlFor={codeId} className="text-sm font-semibold">
                   Room code
                 </label>
-                <Input
+                <RoomCodeInput
                   id={codeId}
                   value={code}
-                  autoComplete="off"
-                  autoCapitalize="characters"
-                  spellCheck={false}
                   placeholder={kind === "lan" ? "ABCD-EFGH-JKMN-PQRS-TVWX" : "ABCD-EFGH"}
-                  className="font-mono tracking-wider uppercase"
-                  onChange={(event) => setCode(event.target.value)}
+                  describedBy={codeIssue ? codeIssueId : undefined}
+                  onChange={(next) => {
+                    setCode(next);
+                    setCodeIssue(null);
+                  }}
                 />
+                {codeIssue && (
+                  <div className="flex flex-col items-start gap-2" data-testid="code-problem">
+                    <p id={codeIssueId} role="alert" className="text-sm text-destructive">
+                      {codeIssue.message}
+                    </p>
+                    {codeIssue.reason === "other-kind" &&
+                      (codeIssue.other === "lan" || together.internetAvailable) && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => chooseKind(codeIssue.other)}
+                        >
+                          Switch to {KIND_LABEL[codeIssue.other]}
+                        </Button>
+                      )}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -307,6 +353,88 @@ function ChooseStep({
         </Button>
       </Footer>
     </form>
+  );
+}
+
+/**
+ * The room code field: it groups the code as it is typed or pasted (a hyphen after every 4
+ * characters), keeps the caret after the same letter or digit, and lets Backspace and Delete step
+ * over a hyphen to the character beyond it (#270).
+ */
+function RoomCodeInput({
+  id,
+  value,
+  placeholder,
+  describedBy,
+  onChange,
+}: {
+  id: string;
+  value: string;
+  placeholder: string;
+  describedBy?: string;
+  onChange: (value: string) => void;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  // Where the caret goes once the grouped value is on screen: after this many letters and digits.
+  const caret = useRef<number | null>(null);
+
+  useLayoutEffect(() => {
+    const input = ref.current;
+    if (!input || caret.current === null) return;
+    const at = caretAfter(input.value, caret.current);
+    caret.current = null;
+    if (document.activeElement === input) input.setSelectionRange(at, at);
+  });
+
+  const update = (raw: string, before: number) => {
+    const grouped = groupCode(raw);
+    const input = ref.current;
+    if (grouped === value && input) {
+      // Only a space or a dash was typed: nothing re-renders, so the field is put back here.
+      input.value = grouped;
+      const at = caretAfter(grouped, before);
+      input.setSelectionRange(at, at);
+      return;
+    }
+    caret.current = before;
+    onChange(grouped);
+  };
+
+  const change = (event: ChangeEvent<HTMLInputElement>) => {
+    const raw = event.target.value;
+    update(raw, codeCharsBefore(raw, event.target.selectionStart ?? raw.length));
+  };
+
+  const keyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    const input = event.currentTarget;
+    const at = input.selectionStart;
+    if (at === null || at !== input.selectionEnd) return;
+    // The browser would only take the hyphen away, and grouping puts it straight back.
+    const back = event.key === "Backspace" && at > 0 && value[at - 1] === "-";
+    const forward = event.key === "Delete" && value[at] === "-";
+    if (!back && !forward) return;
+    event.preventDefault();
+    const clean = cleanCode(value);
+    const before = codeCharsBefore(value, at);
+    if (back) update(clean.slice(0, before - 1) + clean.slice(before), before - 1);
+    else update(clean.slice(0, before) + clean.slice(before + 1), before);
+  };
+
+  return (
+    <Input
+      ref={ref}
+      id={id}
+      value={value}
+      autoComplete="off"
+      autoCapitalize="characters"
+      spellCheck={false}
+      placeholder={placeholder}
+      aria-describedby={describedBy}
+      aria-invalid={describedBy ? true : undefined}
+      className="font-mono tracking-wider uppercase"
+      onChange={change}
+      onKeyDown={keyDown}
+    />
   );
 }
 

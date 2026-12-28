@@ -12,6 +12,7 @@ type MenuAction =
   | "stem-models"
   | "import-audio"
   | "record-to-tab"
+  | "toggle-favourite"
   | "save"
   | "save-as"
   | "export-all"
@@ -96,6 +97,8 @@ interface MenuState {
   repeatEnd: boolean;
   hasNote: boolean;
   noteEffects: Record<string, boolean>;
+  /** File › Add to Favourites (#279): null or left out while it is off. */
+  favourite?: boolean | null;
 }
 
 interface MixerSettings {
@@ -219,6 +222,10 @@ declare global {
     __meters: { tracks: number[]; master: number; drums?: number[][]; backing?: number };
     __saveResult: string | null;
     __recent: string[];
+    /** When each recent song was last used, by path (#275). */
+    __recentTimes: Record<string, number>;
+    /** The starred songs (#279). */
+    __favourites: ({ kind: "tab"; path: string } | { kind: "stem"; id: string })[];
     __pendingOpen: string[];
     /** Usage counter settings (#99): `available` simulates a release build. */
     __usage: { enabled: boolean; available: boolean; noticeSeen: boolean };
