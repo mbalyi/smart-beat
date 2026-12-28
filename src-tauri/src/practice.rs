@@ -111,6 +111,13 @@ impl std::fmt::Display for JoinError {
 
 // ----- room codes ----------------------------------------------------------------------------
 
+/// Whether `c` is a dash that may stand between the groups of a typed room code: the hyphen, or
+/// the Unicode dashes (U+2010 to U+2015, and the minus sign U+2212) that chat apps put in its
+/// place (#270).
+pub fn is_code_dash(c: char) -> bool {
+    matches!(c, '-' | '\u{2010}'..='\u{2015}' | '\u{2212}')
+}
+
 /// The 12 bytes of a room code: the host's IPv4 address, its port and a 48-bit token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Room {
@@ -147,7 +154,7 @@ impl Room {
         let mut bits: u128 = 0;
         let mut digits = 0;
         for c in text.chars() {
-            if c == '-' || c.is_whitespace() {
+            if is_code_dash(c) || c.is_whitespace() {
                 continue;
             }
             let c = match c.to_ascii_uppercase() {
@@ -1065,6 +1072,19 @@ mod tests {
             Room::parse("oooo-oooo-oooo-oooo-oooo").map(|r| r.token),
             Some([0; 6])
         );
+    }
+
+    #[test]
+    fn a_pasted_code_may_have_the_dashes_of_a_chat_app() {
+        let code = room().code();
+        for dash in [
+            '\u{2010}', '\u{2011}', '\u{2012}', '\u{2013}', '\u{2014}', '\u{2015}', '\u{2212}',
+        ] {
+            let pasted = code.replace('-', &dash.to_string());
+            assert_eq!(Room::parse(&pasted), Some(room()), "{pasted}");
+        }
+        // Other punctuation still makes it not a code.
+        assert_eq!(Room::parse(&code.replace('-', "_")), None);
     }
 
     #[test]
