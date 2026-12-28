@@ -3,9 +3,16 @@
  * double and dashed barlines and bar repeat signs. Pure functions on the model; the editor runs
  * them as undo steps (`editor.ts`) and the palette shows what they say (`palette-model.ts`).
  */
-import { model } from "@coderline/alphatab";
+import { model, rendering } from "@coderline/alphatab";
 
-import { clearBar, type Bar, type Score, type Staff } from "@/lib/score/model";
+import {
+  clearBar,
+  type Bar,
+  type Beat,
+  type Note,
+  type Score,
+  type Staff,
+} from "@/lib/score/model";
 import type { SmuflName } from "@/lib/score/smufl";
 
 const { BarLineStyle, Clef, Ottavia, SimileMark } = model;
@@ -237,4 +244,49 @@ export function removeBarRepeat(staff: Staff, bars: readonly number[]): void {
     const bar = staff.bars[index];
     if (bar) bar.simileMark = SimileMark.None;
   }
+}
+
+// --- Slurs and stems (#273) ---------------------------------------------------------------------
+
+/**
+ * Whether a beat is under a slur. A slur is Guitar Pro's legato slur: every beat of it but the
+ * last starts a legato (`isLegatoOrigin`), which alphaTab draws as one arc over the notes and the
+ * `.gp` file keeps.
+ */
+export const inSlur = (beat: Beat): boolean => beat.isLegatoOrigin || beat.isLegatoDestination;
+
+/** The beats of the slur `beat` is under, in order (none when it is not under one). */
+export function slurOf(beat: Beat): Beat[] {
+  if (!inSlur(beat)) return [];
+  let first = beat;
+  while (first.previousBeat?.isLegatoOrigin) first = first.previousBeat;
+  const beats = [first];
+  for (let b = first; b.isLegatoOrigin && b.nextBeat; b = b.nextBeat) beats.push(b.nextBeat);
+  return beats;
+}
+
+/** Slurs the beats: from the first to the last (every beat but the last starts a legato). */
+export function applySlur(beats: readonly Beat[]): void {
+  beats.slice(0, -1).forEach((beat) => {
+    beat.isLegatoOrigin = true;
+  });
+}
+
+/** Takes the slurs off the beats (each one as a whole). */
+export function removeSlurs(beats: readonly Beat[]): void {
+  for (const beat of beats.flatMap(slurOf)) beat.isLegatoOrigin = false;
+}
+
+export type StemDirection = "up" | "down";
+
+export const STEM_VALUES: Record<StemDirection, rendering.BeamDirection> = {
+  up: rendering.BeamDirection.Up,
+  down: rendering.BeamDirection.Down,
+};
+
+/** The note of `beat` that a tie from `origin` goes to: the same string, or the same pitch. */
+export function tieTarget(beat: Beat, origin: Note): Note | null {
+  if (origin.isStringed) return beat.getNoteOnString(origin.string);
+  if (origin.isPercussion) return null;
+  return beat.notes.find((n) => !n.isPercussion && n.realValue === origin.realValue) ?? null;
 }

@@ -9,7 +9,13 @@ import type { Score } from "@/lib/score/model";
 const { BarLineStyle, NoteOrnament, Ottavia, SimileMark } = model;
 
 export type NotationSign =
-  "ornaments" | "clefs" | "doubleBarlines" | "dashedBarlines" | "barRepeats";
+  | "ornaments"
+  | "clefs"
+  | "doubleBarlines"
+  | "dashedBarlines"
+  | "barRepeats"
+  | "slurs"
+  | "stemDirections";
 
 /** What each sign is called in a warning. */
 export const SIGN_NAMES: Record<NotationSign, string> = {
@@ -18,6 +24,8 @@ export const SIGN_NAMES: Record<NotationSign, string> = {
   doubleBarlines: "double barlines",
   dashedBarlines: "dashed barlines",
   barRepeats: "bar repeat signs",
+  slurs: "slurs",
+  stemDirections: "stem directions",
 };
 
 /** The signs `score` uses. */
@@ -40,6 +48,8 @@ export function notationSigns(score: Score): Set<NotationSign> {
         if (bar.simileMark !== SimileMark.None) found.add("barRepeats");
         for (const voice of bar.voices) {
           for (const beat of voice.beats) {
+            if (beat.isLegatoOrigin) found.add("slurs");
+            if (beat.preferredBeamDirection !== null) found.add("stemDirections");
             for (const note of beat.notes) {
               if (note.ornament !== NoteOrnament.None) found.add("ornaments");
             }

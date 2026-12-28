@@ -7,6 +7,7 @@ export const SMUFL = {
   noteWhole: 0xe1d2,
   noteHalfUp: 0xe1d3,
   noteQuarterUp: 0xe1d5,
+  noteQuarterDown: 0xe1d6,
   note8thUp: 0xe1d7,
   note16thUp: 0xe1d9,
   note32ndUp: 0xe1db,

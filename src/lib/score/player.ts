@@ -57,7 +57,11 @@ import {
   removeMirrorNotes,
 } from "@/lib/score/drum-tab";
 import { DRUM_TAB_LINES, drumLineAtY, tabLineAtY } from "@/lib/score/drum-lines";
-import { approximateSilentEffects, remapSilentDrums } from "@/lib/score/effect-sound";
+import {
+  approximateSilentEffects,
+  playSlursLegato,
+  remapSilentDrums,
+} from "@/lib/score/effect-sound";
 import type { BarSpan } from "@/lib/audio-lanes/bar-bounds";
 import type { Beat, Note } from "@/lib/score/model";
 import {
@@ -548,7 +552,10 @@ export class ScorePlayer {
       const song = clockSongFromMidi(file);
       this.clickTempo = tempoMap(song.division, song.tempos);
       const lookup = api.tickCache;
-      if (lookup) approximateSilentEffects(file, lookup);
+      if (lookup) {
+        approximateSilentEffects(file, lookup);
+        playSlursLegato(file, lookup); // slurs (#273): alphaTab plays them like any notes
+      }
       remapSilentDrums(file); // the SoundFont has no sample for some drum numbers
       removeMirrorNotes(file); // the drum tab's mirror staff is silent
       applyInterpretation(

@@ -82,6 +82,13 @@ import {
   applyBarline,
   applyBarRepeat,
   applyClef,
+  applySlur,
+  inSlur,
+  removeSlurs,
+  slurOf,
+  STEM_VALUES,
+  tieTarget,
+  type StemDirection,
   barHasMusic,
   barlineOf,
   barRepeatBars,
@@ -2502,6 +2509,150 @@ export class ScoreEditor {
   private clearBarRepeatAtCursor() {
     const group = barRepeatGroup(this.staff, this._cursor.bar);
     if (group.length > 0) removeBarRepeat(this.staff, group);
+  }
+
+  // --- Slurs, chord ties and stems (#273) ------------------------------------------------------
+
+  /** The beats with notes a slur, chord tie or stem applies to: the selection, or the cursor's. */
+  private writtenBeats(): Beat[] {
+    const beats = this._selection ? this.selectedBeats() : [this.beatAt()];
+    return beats.filter((b): b is Beat => !!b && !isPlaceholder(b) && b.notes.length > 0);
+  }
+
+  /** Every bar's content (of this track) that holds one of `beats`, for an undo step. */
+  private barsOf(beats: readonly Beat[]): object[] {
+    const bars = [...new Set(beats.map((beat) => beat.voice.bar))];
+    return bars.flatMap((bar) => [...barContent(bar)]);
+  }
+
+  /** Whether the selected notes (or the cursor's) are under a slur. */
+  get slurState(): ToggleState {
+    return stateOf(this.writtenBeats().map(inSlur));
+  }
+
+  /**
+   * Slurs the selected notes (from the first to the last), or the cursor's note to the next one;
+   * they play legato. Pressed on notes under a slur, takes the slur off. One undo step.
+   */
+  toggleSlur() {
+    if (this.kind === "drums") return this.refuse("Slurs are not available on drum tracks");
+    const beats = this.writtenBeats();
+    if (beats.length === 0) return this.refuse("No note at the cursor");
+    if (this.slurState === "on") {
+      const slurred = beats.flatMap(slurOf);
+      this.run(
+        "Remove slur",
+        () => this.barsOf(slurred),
+        () => removeSlurs(beats),
+        "Slur off",
+      );
+      return;
+    }
+    // From the first note to the last: rests in between are under the slur too.
+    let span: Beat[];
+    if (this._selection) {
+      const selected = this.selectedBeats();
+      span = selected.slice(selected.indexOf(beats[0]!), selected.indexOf(beats.at(-1)!) + 1);
+    } else {
+      const next = beats[0]!.nextBeat;
+      span = next && !next.isRest ? [beats[0]!, next] : [];
+    }
+    if (span.length < 2) return this.refuse("A slur needs a next note");
+    this.run(
+      "Add slur",
+      () => this.barsOf(span),
+      () => applySlur(span),
+      "Slur",
+    );
+  }
+
+  /** The beats a chord tie goes on: the selected beats, or the cursor's (an empty one too). */
+  private tieChordBeats(): Beat[] {
+    const beats = this._selection ? this.selectedBeats() : [this.beatAt()];
+    return beats.filter((b): b is Beat => !!b);
+  }
+
+  /** Whether every note of the selected beats (or the cursor's) is tied to the one before. */
+  get tieChordState(): ToggleState {
+    return stateOf(
+      this.tieChordBeats()
+        .filter((b) => !isPlaceholder(b) && b.notes.length > 0)
+        .map((b) => b.notes.every((n) => n.isTieDestination)),
+    );
+  }
+
+  /**
+   * Ties every note of the cursor's beat (or of each selected beat) to the matching note of the
+   * beat before (same string, or same pitch), adding the notes that are missing. Pressed where the
+   * whole chord is tied, unties it. One undo step.
+   */
+  toggleTieChord() {
+    if (this.kind === "drums") return this.refuse("Ties are not available on drum tracks");
+    const targets = this._selection ? this.selectionTargets : this.cursorTargets;
+    if (this.tieChordState === "on") {
+      this.run(
+        "Untie chord",
+        targets,
+        () => {
+          for (const beat of this.tieChordBeats()) {
+            for (const note of beat.notes) note.isTieDestination = false;
+          }
+        },
+        "Chord untied",
+      );
+      return;
+    }
+    const tieable = this.tieChordBeats().some((b) => (b.previousBeat?.notes.length ?? 0) > 0);
+    if (!tieable) return this.refuse("No notes before to tie to");
+    this.run(
+      "Tie chord",
+      targets,
+      () => {
+        const beats = this._selection ? this.selectedBeats() : [this.writableBeat()];
+        // In order: a beat ties to the beat before as it is after its own ties.
+        for (const beat of beats) {
+          const origins = beat.previousBeat?.notes ?? [];
+          if (origins.length === 0) continue;
+          this.prepareForNote(beat);
+          for (const origin of origins) {
+            const target = tieTarget(beat, origin);
+            if (target) {
+              target.isTieDestination = true;
+            } else if (!beat.notes.some((n) => n.isStringed && n.string === origin.string)) {
+              const tied = cloneNote(origin);
+              tied.isTieDestination = true;
+              beat.addNote(tied);
+            }
+          }
+        }
+      },
+      "Chord tied",
+    );
+  }
+
+  /** Whether the stems of the selected beats (or the cursor's) point that way. */
+  stemState(direction: StemDirection): ToggleState {
+    const value = STEM_VALUES[direction];
+    return stateOf(this.effectBeats().map((b) => b.preferredBeamDirection === value));
+  }
+
+  /**
+   * Points the stems of the cursor's beat (or the selected beats) up or down. Pressed where they
+   * already point that way, the stems go back to automatic. One undo step.
+   */
+  setStemDirection(direction: StemDirection) {
+    const beats = this.effectBeats();
+    if (beats.length === 0) return this.refuse("No notes on this beat");
+    const automatic = this.stemState(direction) === "on";
+    const value = automatic ? null : STEM_VALUES[direction];
+    this.run(
+      automatic ? "Automatic stems" : direction === "up" ? "Stems up" : "Stems down",
+      this.effectTargets,
+      () => {
+        for (const beat of this.effectBeats()) beat.preferredBeamDirection = value;
+      },
+      automatic ? "Automatic stem direction" : direction === "up" ? "Stem up" : "Stem down",
+    );
   }
 
   /** Bends the cursor's note (or every selected note); null removes the bend. */

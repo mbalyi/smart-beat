@@ -45,6 +45,9 @@ const stateOf = (editor: ScoreEditor): PaletteState => ({
   barRepeat: (bars) => editor.barRepeatState(bars),
   canBarRepeat: (bars) => editor.canRepeatBars(bars),
   barRepeatReplacesMusic: (bars) => editor.barRepeatReplacesMusic(bars),
+  slur: editor.slurState,
+  tieChord: editor.tieChordState,
+  stem: (direction) => editor.stemState(direction),
 });
 
 function setup({
@@ -66,6 +69,9 @@ function setup({
     onRest: vi.fn(),
     onFillRests: vi.fn(),
     onTie: vi.fn(),
+    onSlur: vi.fn(),
+    onTieChord: vi.fn(),
+    onStem: vi.fn(),
     onInsertBeat: vi.fn(),
     onDeleteBeat: vi.fn(),
     onVoice: vi.fn(),
@@ -859,5 +865,45 @@ describe("EditPalette: clefs, barlines and bar repeats (#272)", () => {
     );
     expect(second.edit.onBarRepeat).toHaveBeenCalledWith(1);
     expect(actions.onBarRepeat).not.toHaveBeenCalled();
+  });
+});
+
+describe("EditPalette: slur, chord tie and stems (#273)", () => {
+  it("has the slur and the chord tie after the tie, and runs them", async () => {
+    const { user, edit: actions } = setup();
+    const rhythm = within(edit())
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("aria-label"));
+    const tie = rhythm.findIndex((name) => name?.startsWith("Tie"));
+    expect(rhythm.slice(tie, tie + 3)).toEqual(["Tie", "Slur", "Tie whole chord"]);
+    await user.click(screen.getByRole("button", { name: "Slur" }));
+    expect(actions.onSlur).toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Tie whole chord" }));
+    expect(actions.onTieChord).toHaveBeenCalled();
+  });
+
+  it("shows the slur, the chord tie and the stem direction as pressed", () => {
+    setup({ state: { slur: "on", tieChord: "mixed", stem: (d) => (d === "down" ? "on" : "off") } });
+    expect(screen.getByRole("button", { name: "Slur" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Tie whole chord" })).toHaveAttribute(
+      "aria-pressed",
+      "mixed",
+    );
+    expect(screen.getByRole("button", { name: "Stem down" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "Stem up" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+  });
+
+  it("points the stems up or down, only on a beat with notes", async () => {
+    const { user, edit: actions } = setup();
+    await user.click(screen.getByRole("button", { name: "Stem up" }));
+    expect(actions.onStem).toHaveBeenCalledWith("up");
+    const empty = setup({ editor: editorOf({ note: false }) });
+    expect(within(empty.container).getByRole("button", { name: "Stem down" })).toBeDisabled();
   });
 });

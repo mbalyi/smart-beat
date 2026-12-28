@@ -135,13 +135,15 @@ export function exportScore(
 
 /** The notation signs a format leaves out, and what the format is called in the warnings. */
 const LACKING: Partial<Record<ExportFormat, { product: string; signs: NotationSign[] }>> = (() => {
-  const gp5: NotationSign[] = ["ornaments", "clefs", "dashedBarlines", "barRepeats"];
-  const museScore: NotationSign[] = [...gp5, "doubleBarlines"];
-  const musicXml: NotationSign[] = gp5;
+  const gp5: NotationSign[] = ["ornaments", "clefs", "dashedBarlines", "barRepeats", "slurs"];
+  // Guitar Pro 5 has stem directions; Guitar Pro 3 and 4 do not.
+  const gp4: NotationSign[] = [...gp5, "stemDirections"];
+  const museScore: NotationSign[] = [...gp4, "doubleBarlines"];
+  const musicXml: NotationSign[] = gp4;
   return {
     gp5: { product: "Guitar Pro 5", signs: gp5 },
-    gp4: { product: "Guitar Pro 4", signs: gp5 },
-    gp3: { product: "Guitar Pro 3", signs: gp5 },
+    gp4: { product: "Guitar Pro 4", signs: gp4 },
+    gp3: { product: "Guitar Pro 3", signs: gp4 },
     mscz: { product: "MuseScore", signs: museScore },
     mscx: { product: "MuseScore", signs: museScore },
     musicxml: { product: "MusicXML export", signs: musicXml },

@@ -1,7 +1,8 @@
-import { model } from "@coderline/alphatab";
+import { midi, model, rendering } from "@coderline/alphatab";
 import { describe, expect, it } from "vitest";
 
 import { ScoreEditor } from "@/lib/score/editor";
+import { LEGATO, playSlursLegato } from "@/lib/score/effect-sound";
 import { generateMidi, noteOns, texScore } from "@/test/playback";
 
 const { NoteOrnament } = model;
@@ -268,5 +269,186 @@ describe("ScoreEditor: bar repeat signs (#272)", () => {
     editor.undo();
     expect(bars[2]!.simileMark).toBe(SimileMark.FirstOfDouble);
     expect(bars[3]!.simileMark).toBe(SimileMark.SecondOfDouble);
+  });
+});
+
+describe("ScoreEditor: slurs (#273)", () => {
+  it("slurs this note to the next, and takes the slur off again", () => {
+    const editor = fourBars();
+    const before = json(editor);
+    editor.toggleSlur();
+    expect(beatOf(editor, 0).isLegatoOrigin).toBe(true);
+    expect(beatOf(editor, 1).isLegatoDestination).toBe(true);
+    expect(beatOf(editor, 1).isLegatoOrigin).toBe(false);
+    expect(editor.undoLabel).toBe("Add slur");
+    expect(editor.slurState).toBe("on");
+    // On the note the slur leads to, it is on too: pressing there takes the whole slur off.
+    editor.setCursorTo({ bar: 0, beat: 1 });
+    expect(editor.slurState).toBe("on");
+    editor.toggleSlur();
+    expect(beatOf(editor, 0).isLegatoOrigin).toBe(false);
+    expect(editor.undoLabel).toBe("Remove slur");
+    editor.undo();
+    editor.undo();
+    expect(json(editor)).toBe(before);
+  });
+
+  it("joins the selected notes under one slur, across a barline", () => {
+    const editor = fourBars();
+    editor.setCursorTo({ bar: 0, beat: 2 });
+    editor.setCursorTo({ bar: 1, beat: 1 }, true);
+    expect(editor.slurState).toBe("off");
+    editor.toggleSlur();
+    expect([2, 3].map((i) => beatOf(editor, i).isLegatoOrigin)).toEqual([true, true]);
+    expect([0, 1].map((i) => beatOf(editor, i, 1).isLegatoOrigin)).toEqual([true, false]);
+    expect(beatOf(editor, 1, 1).isLegatoDestination).toBe(true);
+    expect(editor.slurState).toBe("on");
+  });
+
+  it("needs a next note, and is refused on drums", () => {
+    const editor = fourBars();
+    editor.setCursorTo({ bar: 1, beat: 3 }); // the next bar is a rest
+    editor.toggleSlur();
+    expect(editor.message).toBe("A slur needs a next note");
+    expect(editor.canUndo).toBe(false);
+    const drums = song();
+    drums.setTrack(2);
+    drums.toggleSlur();
+    expect(drums.canUndo).toBe(false);
+  });
+
+  it("takes a slur off when the note it ends on is deleted at the end of the song", () => {
+    const editor = new ScoreEditor(texScore(String.raw`\track "Guitar" \staff {tabs} :2 5.3 7.3`));
+    editor.setString(4);
+    editor.toggleSlur();
+    expect(beatOf(editor, 0).isLegatoOrigin).toBe(true);
+    editor.setCursorTo({ bar: 0, beat: 1 });
+    editor.deleteBeats();
+    expect(beatOf(editor, 0).nextBeat).toBeNull();
+    expect(beatOf(editor, 0).isLegatoOrigin).toBe(false);
+    editor.undo();
+    expect(beatOf(editor, 0).isLegatoOrigin).toBe(true);
+  });
+
+  it("plays the slurred notes legato: each sounds into the next, which starts softer", () => {
+    const editor = fourBars();
+    const offsOf = (file: ReturnType<typeof generateMidi>["file"]) =>
+      file.tracks
+        .flatMap((t) => t.events)
+        .filter((e): e is midi.NoteOffEvent => e instanceof midi.NoteOffEvent && e.track === 0)
+        .map((e) => e.tick);
+    const plain = generateMidi(editor.score);
+    const plainOns = noteOns(plain.file).filter((e) => e.track === 0);
+    editor.toggleSlur();
+    const { file, lookup } = generateMidi(editor.score);
+    expect(playSlursLegato(file, lookup)).toBe(1);
+    const ons = noteOns(file).filter((e) => e.track === 0);
+    // The first note now ends after the second one starts.
+    expect(Math.min(...offsOf(file))).toBe(ons[1]!.tick + LEGATO.overlap);
+    expect(Math.min(...offsOf(plain.file))).toBe(plainOns[1]!.tick);
+    expect(ons[1]!.noteVelocity).toBe(plainOns[1]!.noteVelocity - LEGATO.softer);
+    expect(ons[2]!.noteVelocity).toBe(plainOns[2]!.noteVelocity);
+    // Note-offs stay in time order.
+    for (const track of file.tracks) {
+      const ticks = track.events.map((e) => e.tick);
+      expect(ticks).toEqual([...ticks].sort((a, b) => a - b));
+    }
+  });
+});
+
+describe("ScoreEditor: tying a whole chord (#273)", () => {
+  /** A piano chord (C E G), then an empty beat, then a chord with only the E. */
+  function chords() {
+    const editor = new ScoreEditor(
+      texScore(String.raw`
+\track "Piano" \staff {score}
+:4 (C4 E4 G4) r (C4 E4 G4) E4
+`),
+    );
+    return editor;
+  }
+
+  it("ties every note to the chord before, adding the missing ones, and unties it", () => {
+    const editor = chords();
+    const before = json(editor);
+    editor.setCursorTo({ bar: 0, beat: 3 });
+    expect(editor.tieChordState).toBe("off");
+    editor.toggleTieChord();
+    const beat = beatOf(editor, 3);
+    expect(beat.notes.map((n) => n.realValue).sort()).toEqual([60, 64, 67]);
+    expect(beat.notes.every((n) => n.isTieDestination)).toBe(true);
+    expect(editor.undoLabel).toBe("Tie chord");
+    expect(editor.tieChordState).toBe("on");
+
+    editor.toggleTieChord();
+    expect(beatOf(editor, 3).notes.every((n) => !n.isTieDestination)).toBe(true);
+    expect(editor.undoLabel).toBe("Untie chord");
+    editor.undo();
+    editor.undo();
+    expect(json(editor)).toBe(before);
+  });
+
+  it("ties a rest beat to the chord before it", () => {
+    const editor = chords();
+    editor.setCursorTo({ bar: 0, beat: 1 });
+    editor.toggleTieChord();
+    const beat = beatOf(editor, 1);
+    expect(beat.notes).toHaveLength(3);
+    expect(beat.notes.every((n) => n.isTieDestination)).toBe(true);
+  });
+
+  it("ties the notes of a guitar chord string by string", () => {
+    const editor = new ScoreEditor(
+      texScore(String.raw`
+\track "Guitar" \staff {tabs}
+:4 (0.6 2.5 2.4) 2.5 r r
+`),
+    );
+    editor.setCursorTo({ bar: 0, beat: 1 });
+    editor.toggleTieChord();
+    const beat = beatOf(editor, 1);
+    expect(beat.notes.map((n) => n.string).sort()).toEqual([1, 2, 3]);
+    expect(beat.notes.every((n) => n.isTieDestination)).toBe(true);
+  });
+
+  it("says when there is nothing to tie to", () => {
+    const editor = chords();
+    editor.toggleTieChord();
+    expect(editor.message).toBe("No notes before to tie to");
+    expect(editor.canUndo).toBe(false);
+  });
+});
+
+describe("ScoreEditor: stem direction (#273)", () => {
+  it("points the stems up or down, and back to automatic", () => {
+    const editor = fourBars();
+    const before = json(editor);
+    editor.setStemDirection("down");
+    expect(beatOf(editor, 0).preferredBeamDirection).toBe(rendering.BeamDirection.Down);
+    expect(editor.stemState("down")).toBe("on");
+    expect(editor.stemState("up")).toBe("off");
+    editor.setStemDirection("up");
+    expect(beatOf(editor, 0).preferredBeamDirection).toBe(rendering.BeamDirection.Up);
+    // Pressing the direction that is on: automatic.
+    editor.setStemDirection("up");
+    expect(beatOf(editor, 0).preferredBeamDirection).toBeNull();
+    expect(editor.undoLabel).toBe("Automatic stems");
+    editor.undo();
+    editor.undo();
+    editor.undo();
+    expect(json(editor)).toBe(before);
+  });
+
+  it("points every selected beat's stems", () => {
+    const editor = fourBars();
+    editor.moveBeat(1, true);
+    editor.moveBeat(1, true);
+    editor.setStemDirection("down");
+    expect([0, 1, 2, 3].map((i) => beatOf(editor, i).preferredBeamDirection)).toEqual([
+      rendering.BeamDirection.Down,
+      rendering.BeamDirection.Down,
+      rendering.BeamDirection.Down,
+      null,
+    ]);
   });
 });

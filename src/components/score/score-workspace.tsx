@@ -1431,6 +1431,9 @@ export function ScoreWorkspace({
     barRepeat: (bars) => editor.barRepeatState(bars),
     canBarRepeat: (bars) => editor.canRepeatBars(bars),
     barRepeatReplacesMusic: (bars) => editor.barRepeatReplacesMusic(bars),
+    slur: editor.slurState,
+    tieChord: editor.tieChordState,
+    stem: (direction) => editor.stemState(direction),
   };
 
   /** Chord names for the selected notes (or the cursor's), in the key's spelling. */
@@ -3619,6 +3622,9 @@ export function ScoreWorkspace({
     onRest: () => editor.clearNotes(),
     onFillRests: () => editor.fillWithRests(),
     onTie: () => editor.toggleTie(),
+    onSlur: () => editor.toggleSlur(),
+    onTieChord: () => editor.toggleTieChord(),
+    onStem: (direction) => editor.setStemDirection(direction),
     onInsertBeat: () => editor.insertBeat(),
     onDeleteBeat: () => editor.deleteBeats(),
     onVoice: (v) => editor.switchVoice(v),

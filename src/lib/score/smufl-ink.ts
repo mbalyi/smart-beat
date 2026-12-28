@@ -11,6 +11,7 @@ export const SMUFL_INK: Record<SmuflName, readonly [number, number]> = {
   noteWhole: [0.136, 0.137],
   noteHalfUp: [0.875, 0.145],
   noteQuarterUp: [0.875, 0.141],
+  noteQuarterDown: [0.141, 0.875],
   note8thUp: [0.873, 0.138],
   note16thUp: [0.873, 0.138],
   note32ndUp: [1.023, 0.138],

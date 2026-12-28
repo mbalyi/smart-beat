@@ -4,7 +4,7 @@ import { scoreFingerprint } from "@/lib/practice-together/fingerprint";
 import type { ScoreEditor } from "@/lib/score/editor";
 import { dump, practiceSong, Room } from "@/test/shared-edit";
 
-const { Duration, GraceType } = model;
+const { Clef, Duration, GraceType, NoteOrnament, Ottavia } = model;
 
 /** Every command of the editor that changes the music, as one player would run it. */
 const COMMANDS: Record<string, (e: ScoreEditor) => void> = {
@@ -103,6 +103,35 @@ const COMMANDS: Record<string, (e: ScoreEditor) => void> = {
   "select all and delete": (e) => {
     e.selectAll();
     e.deleteBeats();
+  },
+  // Notation signs of the palette (#272, #273, #276).
+  ornament: (e) => {
+    e.setFret(5);
+    e.setNoteEffect("ornament", NoteOrnament.Turn);
+  },
+  clef: (e) => e.setClef(Clef.F4, Ottavia._8vb),
+  "double barline": (e) => e.setBarline("double"),
+  "dashed barline": (e) => e.setBarline("dashed"),
+  "bar repeat": (e) => e.setBarRepeat(1),
+  "two-bar repeat": (e) => {
+    e.setCursorTo({ bar: 2, beat: 0 });
+    e.setBarRepeat(2);
+  },
+  slur: (e) => {
+    e.setFret(5);
+    e.moveBeat(1);
+    e.setFret(7);
+    e.moveBeat(-1);
+    e.toggleSlur();
+  },
+  "tie a chord": (e) => {
+    e.setFret(3);
+    e.moveBeat(1);
+    e.toggleTieChord();
+  },
+  "stem down": (e) => {
+    e.setFret(5);
+    e.setStemDirection("down");
   },
 };
 

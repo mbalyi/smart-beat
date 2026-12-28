@@ -36,20 +36,21 @@ Everything Guitar Pro has no place for goes into a `SmartBeat/settings.json` ent
 
 It is the same JSON as the app's own mixer settings (`MixerSettings`, version 3; version 1 and 2 files still load, and an old single audio track becomes one lane with one clip). Each embedded audio file a clip plays is stored once, as `SmartBeat/audio/<sha256>.<ext>`, uncompressed; files no clip plays any more are dropped on save. Files saved as version 3 cannot be read by releases before 1.3.
 
-A second entry, `Content/SmartBeat.json` (stored uncompressed, written only when the song has keyboard staves or one of the signs below; `src/lib/score/keyboard-staves.ts`), lists the keyboard staves (`keyboards`). alphaTab 1.9 writes a staff of pitches without strings (a piano, notes from a MIDI file) as a six-string guitar tab staff, because Guitar Pro files have no other notes. On open, Smart Beat turns the staves listed in this entry back into keyboard staves. A build before this entry, and Guitar Pro itself, open those staves as guitar tab. The same entry keeps the notation signs Guitar Pro has no field for (`src/lib/score/notation-entry.ts`): dashed barlines (`dashed`, as track, staff and bar numbers). Clefs, double barlines, bar repeat signs, mordents and turns use Guitar Pro's own fields. The Rust side keeps unknown entries when it saves (`raw_copy` in `src-tauri/src/project.rs`), so the entry survives.
+A second entry, `Content/SmartBeat.json` (stored uncompressed, written only when the song has keyboard staves or one of the signs below; `src/lib/score/keyboard-staves.ts`), lists the keyboard staves (`keyboards`). alphaTab 1.9 writes a staff of pitches without strings (a piano, notes from a MIDI file) as a six-string guitar tab staff, because Guitar Pro files have no other notes. On open, Smart Beat turns the staves listed in this entry back into keyboard staves. A build before this entry, and Guitar Pro itself, open those staves as guitar tab. The same entry keeps the notation signs Guitar Pro has no field for (`src/lib/score/notation-entry.ts`): dashed barlines (`dashed`, as track, staff and bar numbers). Clefs, double barlines, bar repeat signs, mordents and turns, slurs (Guitar Pro's legato slur) and stem directions use Guitar Pro's own fields. The Rust side keeps unknown entries when it saves (`raw_copy` in `src-tauri/src/project.rs`), so the entry survives.
 
 Guitar Pro and alphaTab ignore entries they do not know, so the file opens everywhere. On open, these settings take priority over the app's settings for the file. For other formats, the app's settings (keyed by the file's content hash) are used.
 
 ## Guitar Pro 5 (`.gp5`)
 
-The writer (`src/lib/export/gp/writer.ts`) produces version 5.00 files. Everything Guitar Pro 5 has is saved: notes, rests, dots, tuplets, ties, bends, slides, harmonics, trills, tremolo picking, grace notes, vibrato, palm mute, let ring, hammer-ons and pull-offs, dynamics, accents, brushes, pick strokes, text, chords, lyrics (one track), repeats, alternate endings, sections, jumps (Coda, Segno, D.C., D.S.), key and time signatures, tempo changes, tunings, capos and each track's sound and mix.
+The writer (`src/lib/export/gp/writer.ts`) produces version 5.00 files. Everything Guitar Pro 5 has is saved: notes, rests, dots, tuplets, ties, bends, slides, harmonics, trills, tremolo picking, grace notes, vibrato, palm mute, let ring, hammer-ons and pull-offs, dynamics, accents, brushes, pick strokes, text, chords, lyrics (one track), repeats, alternate endings, sections, jumps (Coda, Segno, D.C., D.S.), key and time signatures, tempo changes, tunings, capos, stem directions and each track's sound and mix.
 
 What Guitar Pro 5 cannot hold is reported after saving ("saved with limits"):
 
 - tracks without strings (piano, other instruments): saved as a seven-string track without tablature;
 - more than seven strings (the notes on the lowest strings are left out), frets above 24, more than two voices, more than six simultaneous drum notes;
 - double-dotted notes (saved with one dot), tuplets other than 3 in the time of 2, 5 to 7 in the time of 4 and 9 to 13 in the time of 8 (a nested tuplet such as 9:4 is saved as plain notes: Guitar Pro 5 stores only the note count), notes shorter than a 64th;
-- lyrics of more than one track, dotted and Scottish triplet feels, feedback harmonics.
+- lyrics of more than one track, dotted and Scottish triplet feels, feedback harmonics;
+- mordents and turns, clef changes, dashed barlines, bar repeat signs and slurs (`src/lib/export/notation-signs.ts`; Guitar Pro 3 and 4 also lose stem directions).
 
 Text is written in a Windows code page, as Guitar Pro 5 expects: the one the song was read with (see below), else the user's (Windows-1250 for Central European languages, otherwise Windows-1252). If the text does not fit that code page but fits the other one, the other is used; characters that fit neither become "?" and the save warns about them.
 
@@ -91,7 +92,7 @@ Export (`src/lib/export/musescore.ts`) is the mirror of the importer. It writes 
 
 Saved: parts with their name, instrument sound and mix (volume, pan, mute), up to four voices, notes, chords, rests, dots, tuplets, ties, dynamics, the first verse of lyrics, repeats with their counts, time and key signatures, and tempo (also inside a bar). Guitar parts keep their strings in the instrument; drum parts use MuseScore's standard drum set (the notes are the General MIDI drum numbers).
 
-Left out, and listed after saving: bends, slides, hammer-ons and pull-offs, palm mute, let ring, harmonics, vibrato, staccato, accents, ghost and dead notes, trills, tremolo picking, brushes, tap, slap, pop and whammy bar; grace notes; volta endings; jumps; text, chord diagrams and section names; every voice after the fourth; and notes shorter than a 64th (saved as 64ths). Staves are standard notation, not tablature (the strings stay in the instrument, so a tablature staff can be added in MuseScore). The repeat count and the tempo come back when the file is opened again.
+Left out, and listed after saving: bends, slides, hammer-ons and pull-offs, palm mute, let ring, harmonics, vibrato, staccato, accents, ghost and dead notes, trills, tremolo picking, brushes, tap, slap, pop and whammy bar; grace notes; volta endings; jumps; text, chord diagrams and section names; every voice after the fourth; mordents and turns, clef changes, double and dashed barlines, bar repeat signs, slurs and stem directions; and notes shorter than a 64th (saved as 64ths). Staves are standard notation, not tablature (the strings stay in the instrument, so a tablature staff can be added in MuseScore). The repeat count and the tempo come back when the file is opened again.
 
 ## alphaTex and compressed MusicXML
 
@@ -239,7 +240,7 @@ Guitar Pro 6 files are opened (alphaTab reads them) but not written. A `.gpx` fi
 
 ## MusicXML
 
-Export (`src/lib/export/musicxml.ts`) writes score-partwise 3.1 with one part per track: pitches (as they sound; guitars get a treble clef an octave down), rhythms, dots, tuplets, ties, rests, tab positions (`<string>` counted from the highest string, `<fret>`), tunings and capo, key and time signatures, tempo, repeats and endings, rehearsal marks, drum notes and lyrics. Bends, slides, palm mute and similar techniques have no standard element and are not exported (Guitar Pro files keep them).
+Export (`src/lib/export/musicxml.ts`) writes score-partwise 3.1 with one part per track: pitches (as they sound; guitars get a treble clef an octave down), rhythms, dots, tuplets, ties, rests, tab positions (`<string>` counted from the highest string, `<fret>`), tunings and capo, key and time signatures, tempo, repeats and endings, rehearsal marks, drum notes and lyrics. Bends, slides, palm mute and similar techniques have no standard element and are not exported (Guitar Pro files keep them). Mordents and turns, clef changes, dashed barlines, bar repeat signs, slurs and stem directions are not exported yet either; saving says so.
 
 Import goes through alphaTab's MusicXML reader (also handles compressed `.mxl` content). alphaTab reads an "x" note head as a normal note, so dead notes come back as normal notes.
 

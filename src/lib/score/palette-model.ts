@@ -31,7 +31,7 @@ import {
   type TrackKind,
   type Tuplet,
 } from "@/lib/score/music";
-import { BARLINES, CLEFS, type BarlineStyle } from "@/lib/score/notation";
+import { BARLINES, CLEFS, type BarlineStyle, type StemDirection } from "@/lib/score/notation";
 import type { SmuflName } from "@/lib/score/smufl";
 import {
   DIRECTIONS,
@@ -67,6 +67,8 @@ const {
 /** Lucide icons the palette uses where music notation has no symbol. */
 export type PaletteIconName =
   | "tie"
+  | "slur"
+  | "tieChord"
   | "fillRests"
   | "insertBeat"
   | "deleteBeat"
@@ -104,6 +106,12 @@ export type PaletteAction =
   | { type: "rest" }
   | { type: "fillRests" }
   | { type: "tie" }
+  /** Slurs the selected notes, or this note to the next (#273). */
+  | { type: "slur" }
+  /** Ties every note of the beat to the matching earlier note (#273). */
+  | { type: "tieChord" }
+  /** Points the stems up or down; the active one goes back to automatic (#273). */
+  | { type: "stem"; direction: StemDirection }
   | { type: "insertBeat" }
   | { type: "deleteBeat" }
   | { type: "voice"; voice: number }
@@ -1029,8 +1037,23 @@ export const PALETTE_SECTIONS: PaletteSection[] = [
           ),
           cell(plain("rest", "Rest", glyph("restQuarter"), { type: "rest" }, { shortcut: "R" })),
           cell(plain("tie", "Tie", { icon: "tie" }, { type: "tie" }, { shortcut: "T" })),
+          cell(plain("slur", "Slur", { icon: "slur" }, { type: "slur" })),
+          cell(plain("tieChord", "Tie whole chord", { icon: "tieChord" }, { type: "tieChord" })),
           box(TUPLET_BOX),
           box(VOICE_BOX),
+        ],
+      },
+      {
+        entries: [
+          cell(
+            plain("stem:up", "Stem up", glyph("noteQuarterUp"), { type: "stem", direction: "up" }),
+          ),
+          cell(
+            plain("stem:down", "Stem down", glyph("noteQuarterDown"), {
+              type: "stem",
+              direction: "down",
+            }),
+          ),
         ],
       },
       {
@@ -1193,6 +1216,8 @@ export function actionKinds(action: PaletteAction): readonly TrackKind[] {
       return ["stringed"];
     case "lyrics":
     case "clef":
+    case "slur":
+    case "tieChord":
       return ["stringed", "pitched"];
     default:
       return ["stringed", "pitched", "drums"];

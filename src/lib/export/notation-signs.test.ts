@@ -1,4 +1,4 @@
-import { model } from "@coderline/alphatab";
+import { model, rendering } from "@coderline/alphatab";
 import { describe, expect, it } from "vitest";
 
 import { exportScore } from "@/lib/export";
@@ -123,5 +123,39 @@ describe("notation signs in saved files", () => {
     expect(exportScore(editor.score, "mscz").warnings).toContain(
       "MuseScore has no double barlines: they are left out.",
     );
+  });
+
+  it("saves slurs and stem directions in .gp files, and stems in .gp5 (#273)", async () => {
+    const editor = song();
+    editor.setCursorTo({ bar: 0, beat: 1 });
+    editor.setCursorTo({ bar: 1, beat: 0 }, true);
+    editor.toggleSlur();
+    editor.setCursorTo({ bar: 2, beat: 0 });
+    editor.setStemDirection("down");
+    editor.setCursorTo({ bar: 2, beat: 1 });
+    editor.setStemDirection("up");
+    expect(exportScore(editor.score, "gp").warnings).toEqual([]);
+
+    const again = await reopen(editor.score);
+    const bars = again.tracks[0]!.staves[0]!.bars;
+    const legato = bars.flatMap((bar) => bar.voices[0]!.beats.map((b) => b.isLegatoOrigin));
+    expect(legato.slice(0, 6)).toEqual([false, true, true, true, false, false]);
+    const stems = (score: Score) =>
+      score.tracks[0]!.staves[0]!.bars[2]!.voices[0]!.beats.map((b) => b.preferredBeamDirection);
+    const expected = [rendering.BeamDirection.Down, rendering.BeamDirection.Up, null, null];
+    expect(stems(again)).toEqual(expected);
+
+    const gp5 = exportScore(editor.score, "gp5");
+    expect(stems((await loadSong(gp5.bytes, "song.gp5")).score)).toEqual(expected);
+    expect(gp5.warnings).toContain("Guitar Pro 5 has no slurs: they are left out.");
+    expect(gp5.warnings.join(" ")).not.toContain("stem");
+    expect(exportScore(editor.score, "gp4").warnings).toContain(
+      "Guitar Pro 4 has no stem directions: they are left out.",
+    );
+    for (const format of ["mscz", "musicxml"] as const) {
+      const warnings = exportScore(editor.score, format).warnings.join(" ");
+      expect(warnings, format).toContain("slurs");
+      expect(warnings, format).toContain("stem directions");
+    }
   });
 });

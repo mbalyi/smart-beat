@@ -146,3 +146,96 @@ export function remapSilentDrums(file: midi.MidiFile): number {
   }
   return replaced;
 }
+
+/**
+ * How slurred notes play (#273): each note of a slur sounds until a little after the next one
+ * starts (MIDI ticks, 960 to a quarter note), and the notes after the first start softer, so the
+ * line is joined instead of struck note by note.
+ */
+export const LEGATO = { overlap: 60, softer: 8 } as const;
+
+/**
+ * Plays the notes under a slur (beats that start a legato slur, Guitar Pro's `Legato`) joined:
+ * stretches their note-offs past the next note-on and softens the notes the slur leads to. Edits
+ * `file` in place, in every repeat of a bar; returns how many notes were stretched.
+ */
+export function playSlursLegato(file: midi.MidiFile, lookup: midi.MidiTickLookup): number {
+  const score = lookup.masterBars[0]?.masterBar.score;
+  const slurred = score?.tracks.some((track) =>
+    track.staves.some((staff) =>
+      staff.bars.some((bar) => bar.voices.some((v) => v.beats.some((b) => b.isLegatoOrigin))),
+    ),
+  );
+  if (!slurred) return 0;
+
+  const noteOns = new Map<string, midi.NoteOnEvent[]>();
+  const noteOffs = new Map<string, midi.NoteOffEvent[]>();
+  const add = <T>(map: Map<string, T[]>, key: string, event: T) => {
+    const list = map.get(key);
+    if (list) list.push(event);
+    else map.set(key, [event]);
+  };
+  for (const track of file.tracks) {
+    for (const event of track.events) {
+      if (event instanceof NoteOnEvent) add(noteOns, `${event.track}:${event.tick}`, event);
+      else if (event instanceof NoteOffEvent) {
+        add(noteOffs, `${event.track}:${event.channel}:${event.noteKey}`, event);
+      }
+    }
+  }
+  const shift = file.tickShift;
+  /** The note-ons of a beat that plays from `start` (ticks), whatever the feel moved. */
+  const onsOf = (trackIndex: number, beat: Beat, start: number) => {
+    const keys = new Set(beat.notes.map((note) => note.calculateRealValue(false, true)));
+    const swing = beat.voice.bar.masterBar.tripletFeel !== TripletFeel.NoTripletFeel;
+    const from = swing ? start - beat.playbackDuration / 2 : start;
+    const found: midi.NoteOnEvent[] = [];
+    for (let tick = Math.ceil(from); tick < start + beat.playbackDuration; tick++) {
+      for (const event of noteOns.get(`${trackIndex}:${tick}`) ?? []) {
+        if (keys.has(event.noteKey)) found.push(event);
+      }
+    }
+    return found;
+  };
+
+  const moved = new Map<midi.NoteOffEvent, number>();
+  for (const occurrence of lookup.masterBars) {
+    const masterBar = occurrence.masterBar;
+    for (const track of masterBar.score.tracks) {
+      for (const staff of realStaves(track)) {
+        for (const voice of staff.bars[masterBar.index]?.voices ?? []) {
+          for (const beat of voice.beats) {
+            const next = beat.nextBeat;
+            if (!beat.isLegatoOrigin || beat.isRest || !next || next.isRest) continue;
+            const start = occurrence.start + beat.playbackStart + shift;
+            // The next beat may be in the next bar: it starts where this one ends.
+            const nextOns = onsOf(track.index, next, start + beat.playbackDuration);
+            if (nextOns.length === 0) continue;
+            for (const event of nextOns) {
+              event.noteVelocity = clampVelocity(event.noteVelocity - LEGATO.softer);
+            }
+            const nextKeys = new Set(nextOns.map((e) => e.noteKey));
+            const until = Math.min(...nextOns.map((e) => e.tick)) + LEGATO.overlap;
+            for (const on of onsOf(track.index, beat, start)) {
+              // The same key again: stretching it would cut the next note short.
+              if (nextKeys.has(on.noteKey)) continue;
+              const off = noteOffs
+                .get(`${on.track}:${on.channel}:${on.noteKey}`)
+                ?.find((e) => e.tick >= on.tick);
+              if (off && off.tick < until) moved.set(off, until);
+            }
+          }
+        }
+      }
+    }
+  }
+  if (moved.size === 0) return 0;
+  // Note-offs move later: the tracks are put back in time order (a stable sort).
+  for (const [off, tick] of moved) off.tick = tick;
+  for (const track of file.tracks) {
+    if (track.events.some((e) => e instanceof NoteOffEvent && moved.has(e))) {
+      track.events.sort((a, b) => a.tick - b.tick);
+    }
+  }
+  return moved.size;
+}

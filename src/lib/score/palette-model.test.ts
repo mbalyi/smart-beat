@@ -178,6 +178,26 @@ describe("palette model", () => {
     }
     has((a) => a.type === "simile" && a.bars === 1);
     has((a) => a.type === "simile" && a.bars === 2);
+    // Slur, chord tie and stems (#273).
+    has((a) => a.type === "slur");
+    has((a) => a.type === "tieChord");
+    has((a) => a.type === "stem" && a.direction === "up");
+    has((a) => a.type === "stem" && a.direction === "down");
+  });
+
+  it("puts the slur and the chord tie right of the tie, and the stems in the Rhythm rows (#273)", () => {
+    const notes = PALETTE_SECTIONS.find((s) => s.id === "notes")!;
+    const rhythm = notes.rows.findIndex((r) => r.heading === "Rhythm");
+    const ids = (row: number) =>
+      notes.rows[row]!.entries.map((e) => ("cell" in e ? e.cell.id : e.box.id));
+    const first = ids(rhythm);
+    expect(first.slice(first.indexOf("tie"), first.indexOf("tie") + 3)).toEqual([
+      "tie",
+      "slur",
+      "tieChord",
+    ]);
+    expect(ids(rhythm + 1)).toEqual(["stem:up", "stem:down"]);
+    expect(notes.rows[rhythm + 1]!.heading).toBeUndefined();
   });
 
   it("puts the clef before the key and the barline and bar repeat after the repeat end (#272)", () => {

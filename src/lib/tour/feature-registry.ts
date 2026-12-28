@@ -87,6 +87,13 @@ export const FEATURE_REGISTRY: readonly FeatureEntry[] = [
     since: "1.4.0",
   },
   {
+    id: "notation-symbols",
+    title: "More notation symbols",
+    summary:
+      "The edit palette has more of the signs of written music. Put mordents and turns on a note next to the trill, change the clef from any bar, end a bar with a double or dashed barline, and repeat the previous bar or two with a bar repeat sign. Slur the selected notes (they play legato), tie a whole chord at once and point stems up or down. Each one can be undone and stays in the .gp file; a format that cannot hold a sign says so when you save.",
+    since: "1.4.0",
+  },
+  {
     id: "hybrid-lanes",
     title: "Audio tracks play with the SoundFonts",
     summary:
