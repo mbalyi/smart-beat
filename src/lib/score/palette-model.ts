@@ -31,6 +31,7 @@ import {
   type TrackKind,
   type Tuplet,
 } from "@/lib/score/music";
+import { BARLINES, CLEFS, type BarlineStyle } from "@/lib/score/notation";
 import type { SmuflName } from "@/lib/score/smufl";
 import {
   DIRECTIONS,
@@ -118,6 +119,12 @@ export type PaletteAction =
   | { type: "repeat"; side: "start" | "end" }
   /** Ends a repeat that plays this many times (#228); the active count removes it again. */
   | { type: "repeatEnd"; count: number }
+  /** A clef from the cursor's bar to the next clef change (#272); the active one is taken off. */
+  | { type: "clef"; clef: number; ottava: number }
+  /** How the bar ends, on every track (#272). */
+  | { type: "barline"; style: BarlineStyle }
+  /** Repeat the previous bar or two bars (a simile mark, #272). */
+  | { type: "simile"; bars: 1 | 2 }
   | { type: "noteEffect"; id: NoteEffectId; value?: number }
   | { type: "beatEffect"; id: BeatEffectId; value?: number }
   | { type: "grace"; grace: number }
@@ -403,6 +410,66 @@ const REPEAT_END_BOX: PaletteBox = {
         visual: { text: `×${count}` },
         action: { type: "repeatEnd", count } as PaletteAction,
       })),
+    },
+  ],
+};
+
+/** Clefs are tall: drawn smaller so that the treble clef with its 8 fits the cell. */
+const CLEF = "text-[0.9rem]";
+
+const CLEF_BOX: PaletteBox = {
+  id: "clef",
+  label: "Clef",
+  columns: 4,
+  setting: true,
+  idle: glyph("gClef", CLEF),
+  groups: [
+    {
+      items: CLEFS.map((c) => ({
+        id: `clef:${c.id}`,
+        label: c.label,
+        visual: glyph(c.glyph, CLEF),
+        action: { type: "clef", clef: c.clef, ottava: c.ottava } as PaletteAction,
+      })),
+    },
+  ],
+};
+
+/** Barlines are thin: drawn a little bigger. */
+const BARLINE = "text-[1.5rem]";
+
+const BARLINE_BOX: PaletteBox = {
+  id: "barline",
+  label: "Barline",
+  columns: 3,
+  idle: glyph("barlineSingle", BARLINE),
+  groups: [
+    {
+      items: BARLINES.map((b) => ({
+        id: `barline:${b.style}`,
+        label: b.label,
+        visual: glyph(b.glyph, BARLINE),
+        action: { type: "barline", style: b.style } as PaletteAction,
+        neutral: b.style === "normal",
+      })),
+    },
+  ],
+};
+
+const BAR_REPEAT_BOX: PaletteBox = {
+  id: "bar-repeat",
+  label: "Bar repeat",
+  columns: 2,
+  idle: glyph("repeat1Bar"),
+  groups: [
+    {
+      items: [
+        plain("simile:1", "Repeat previous bar", glyph("repeat1Bar"), { type: "simile", bars: 1 }),
+        plain("simile:2", "Repeat previous two bars", glyph("repeat2Bars"), {
+          type: "simile",
+          bars: 2,
+        }),
+      ],
     },
   ],
 };
@@ -910,10 +977,10 @@ export const PALETTE_SECTIONS: PaletteSection[] = [
       {
         heading: "Bar",
         entries: [
+          box(CLEF_BOX),
           box(KEY_BOX),
           box(TIME_BOX),
           box(TEMPO_BOX),
-          box(FEEL_BOX),
           cell(
             plain("repeat:start", "Repeat start", glyph("repeatLeft"), {
               type: "repeat",
@@ -921,12 +988,15 @@ export const PALETTE_SECTIONS: PaletteSection[] = [
             }),
           ),
           box(REPEAT_END_BOX),
-          box(ENDINGS_BOX),
-          box(JUMPS_BOX),
+          box(BARLINE_BOX),
+          box(BAR_REPEAT_BOX),
         ],
       },
       {
         entries: [
+          box(FEEL_BOX),
+          box(ENDINGS_BOX),
+          box(JUMPS_BOX),
           box(OCTAVE_BOX),
           cell(plain("bar", "Bar", { icon: "bar" }, { type: "bar" }, { shortcut: "⌘B" })),
         ],
@@ -1122,6 +1192,7 @@ export function actionKinds(action: PaletteAction): readonly TrackKind[] {
     case "whammy":
       return ["stringed"];
     case "lyrics":
+    case "clef":
       return ["stringed", "pitched"];
     default:
       return ["stringed", "pitched", "drums"];

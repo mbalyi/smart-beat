@@ -1426,6 +1426,11 @@ export function ScoreWorkspace({
     repeatStart: editor.repeatState("start"),
     repeatEnd: editor.repeatState("end"),
     repeatCount: editor.repeatCount(),
+    clef: (clef, ottava) => editor.clefState(clef, ottava),
+    barline: (style) => editor.barlineState(style),
+    barRepeat: (bars) => editor.barRepeatState(bars),
+    canBarRepeat: (bars) => editor.canRepeatBars(bars),
+    barRepeatReplacesMusic: (bars) => editor.barRepeatReplacesMusic(bars),
   };
 
   /** Chord names for the selected notes (or the cursor's), in the key's spelling. */
@@ -3620,6 +3625,9 @@ export function ScoreWorkspace({
     onBar: openBarDialog,
     onBarSettings: (changes) =>
       submitBar(cursorBar, { ...barSettingsOf(score, cursorBar), ...changes }),
+    onClef: (clef, ottava) => editor.setClef(clef, ottava),
+    onBarline: (style) => editor.setBarline(style),
+    onBarRepeat: (bars) => editor.setBarRepeat(bars),
     onShortcuts,
     onDone: focusScore,
   };

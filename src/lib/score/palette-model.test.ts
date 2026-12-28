@@ -3,6 +3,7 @@ import { model } from "@coderline/alphatab";
 import { BEAT_EFFECTS, NOTE_EFFECTS, effectOff, type Effect } from "@/lib/score/effects";
 import { KEY_SIGNATURES } from "@/lib/score/keys";
 import { NOTE_VALUES, TUPLETS, tupletKey, type TrackKind } from "@/lib/score/music";
+import { CLEFS } from "@/lib/score/notation";
 import {
   PALETTE_SECTIONS,
   allItems,
@@ -168,6 +169,32 @@ describe("palette model", () => {
     has((a) => a.type === "grace" && a.grace === model.GraceType.OnBeat);
     has((a) => a.type === "repeat" && a.side === "start");
     has((a) => a.type === "repeatEnd" && a.count === 2);
+    // Clefs, barlines and bar repeats (#272).
+    for (const c of CLEFS) {
+      has((a) => a.type === "clef" && a.clef === c.clef && a.ottava === c.ottava);
+    }
+    for (const style of ["normal", "double", "dashed"] as const) {
+      has((a) => a.type === "barline" && a.style === style);
+    }
+    has((a) => a.type === "simile" && a.bars === 1);
+    has((a) => a.type === "simile" && a.bars === 2);
+  });
+
+  it("puts the clef before the key and the barline and bar repeat after the repeat end (#272)", () => {
+    const bar = PALETTE_SECTIONS[0]!.rows[0]!.entries.map((e) =>
+      "cell" in e ? e.cell.id : e.box.id,
+    );
+    expect(bar.indexOf("clef")).toBe(bar.indexOf("key") - 1);
+    expect(bar.indexOf("barline")).toBe(bar.indexOf("repeat-end") + 1);
+    expect(bar.indexOf("bar-repeat")).toBe(bar.indexOf("barline") + 1);
+    // Clefs are for pitched notes: the drum palette has none.
+    const ids = (kind: TrackKind) =>
+      paletteFor(kind).flatMap((s) =>
+        s.rows.flatMap((r) => r.entries.map((e) => ("box" in e ? e.box.id : e.cell.id))),
+      );
+    expect(ids("drums")).not.toContain("clef");
+    expect(ids("drums")).toContain("barline");
+    expect(ids("pitched")).toContain("clef");
   });
 
   it("has the bar level boxes: all keys, time presets, tempo names, feels, endings and jumps", () => {

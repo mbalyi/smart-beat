@@ -8,7 +8,7 @@ import { ScoreEditor } from "@/lib/score/editor";
 import type { Score } from "@/lib/score/model";
 import { texScore } from "@/test/playback";
 
-const { NoteOrnament } = model;
+const { BarLineStyle, Clef, NoteOrnament, Ottavia, SimileMark } = model;
 
 /** A guitar with three bars of quarter notes on the G string, and a piano. */
 function song() {
@@ -64,5 +64,64 @@ describe("notation signs in saved files", () => {
         "mordents and turns",
       );
     }
+  });
+
+  it("saves clefs, double and dashed barlines and bar repeats in .gp files (#272)", async () => {
+    const editor = song();
+    editor.setCursorTo({ bar: 1, beat: 0 });
+    editor.setClef(Clef.F4, Ottavia._8vb);
+    editor.setBarline("double");
+    editor.setCursorTo({ bar: 0, beat: 0 });
+    editor.setBarline("dashed");
+    editor.setCursorTo({ bar: 2, beat: 0 });
+    editor.setBarRepeat(1);
+    const saved = exportScore(editor.score, "gp");
+    expect(saved.warnings).toEqual([]);
+
+    const again = (await loadSong(saved.bytes, "song.gp")).score;
+    const bars = again.tracks[0]!.staves[0]!.bars;
+    expect(bars.map((b) => [b.clef, b.clefOttava])).toEqual([
+      [Clef.G2, Ottavia.Regular],
+      [Clef.F4, Ottavia._8vb],
+      [Clef.F4, Ottavia._8vb],
+    ]);
+    expect(again.masterBars.map((m) => m.isDoubleBar)).toEqual([false, true, false]);
+    for (const track of again.tracks) {
+      expect(track.staves[0]!.bars[0]!.barLineRight).toBe(BarLineStyle.Dashed);
+    }
+    expect(bars.map((b) => b.simileMark)).toEqual([
+      SimileMark.None,
+      SimileMark.None,
+      SimileMark.Simple,
+    ]);
+    // The piano was not touched.
+    expect(again.tracks[1]!.staves[0]!.bars.map((b) => b.simileMark)).toEqual([0, 0, 0]);
+  });
+
+  it("warns which formats leave clefs, barlines and bar repeats out (#272)", () => {
+    const editor = song();
+    editor.setCursorTo({ bar: 1, beat: 0 });
+    editor.setClef(Clef.C3, Ottavia.Regular);
+    editor.setBarline("dashed");
+    editor.setCursorTo({ bar: 2, beat: 0 });
+    editor.setBarRepeat(1);
+    editor.setBarline("double");
+    expect(notationSigns(editor.score)).toEqual(
+      new Set(["clefs", "dashedBarlines", "barRepeats", "doubleBarlines"]),
+    );
+    const gp5 = exportScore(editor.score, "gp5").warnings;
+    expect(gp5).toEqual(
+      expect.arrayContaining([
+        "Guitar Pro 5 has no clef changes: they are left out.",
+        "Guitar Pro 5 has no dashed barlines: they are left out.",
+        "Guitar Pro 5 has no bar repeat signs: they are left out.",
+      ]),
+    );
+    // Guitar Pro 5 and MusicXML have double barlines; the MuseScore export does not.
+    expect(gp5.join(" ")).not.toContain("double barlines");
+    expect(exportScore(editor.score, "musicxml").warnings.join(" ")).not.toContain("double");
+    expect(exportScore(editor.score, "mscz").warnings).toContain(
+      "MuseScore has no double barlines: they are left out.",
+    );
   });
 });

@@ -78,6 +78,23 @@ import {
 import { DRUM_MIDI_MAP, drumNumberName } from "@/lib/score/drum-map";
 import { NO_VALUE } from "@/lib/score/no-value";
 import { MAX_REPEAT_COUNT } from "@/lib/score/structure";
+import {
+  applyBarline,
+  applyBarRepeat,
+  applyClef,
+  barHasMusic,
+  barlineOf,
+  barRepeatBars,
+  barRepeatGroup,
+  barRepeatOf,
+  BARLINES,
+  clefBefore,
+  clefName,
+  clefRange,
+  hasClef,
+  removeBarRepeat,
+  type BarlineStyle,
+} from "@/lib/score/notation";
 import { drumIdOf, drumValueFor, kitIndexOf } from "@/lib/score/drum-kit";
 import { DRUM_TAB_LINES, drumLine, setDrumLine } from "@/lib/score/drum-lines";
 import { drumTabString, placeDrums } from "@/lib/score/drum-tab";
@@ -1292,9 +1309,9 @@ export class ScoreEditor {
   }
 
   /** Snapshot targets: the cursor's bar, or the whole staff when voices must be added. */
-  private cursorTargets = () =>
+  private cursorTargets = (): Iterable<object> =>
     this._cursor.voice < this.bar().voices.length
-      ? barContent(this.bar())
+      ? [...barContent(this.bar()), ...this.barRepeatPartners()]
       : staffContent(this.staff);
 
   /**
@@ -1310,9 +1327,13 @@ export class ScoreEditor {
     return bars.flatMap((bar) => [...barContent(this.bar(bar))]);
   };
 
-  /** The beat under the cursor, creating voice 2 if needed (call inside an edit). */
+  /**
+   * The beat under the cursor, creating voice 2 if needed (call inside an edit). Writing into a
+   * bar with a repeat sign takes the sign off (#272).
+   */
   private writableBeat(): Beat {
     ensureVoices(this.staff, this._cursor.voice + 1);
+    this.clearBarRepeatAtCursor();
     return this.beatAt()!;
   }
 
@@ -2317,6 +2338,170 @@ export class ScoreEditor {
       },
       times === 0 ? "No repeat end" : `Repeat end: play ${times} times`,
     );
+  }
+
+  // --- Clefs, barlines and bar repeat signs (#272) ---------------------------------------------
+
+  /** The bars a bar level sign applies to: the selected bars, or the cursor's bar. */
+  private selectedBarRange(): [number, number] {
+    if (!this._selection) return [this._cursor.bar, this._cursor.bar];
+    const [start, end] = selectionRange(this._selection);
+    return [start.bar, end.bar];
+  }
+
+  private barIndexes([from, to]: [number, number]): number[] {
+    return Array.from({ length: to - from + 1 }, (_, i) => from + i);
+  }
+
+  /** Whether the selected bars (or the cursor's) of this track have the clef. */
+  clefState(clef: model.Clef, ottava: model.Ottavia): ToggleState {
+    const bars = this.barIndexes(this.selectedBarRange()).map((i) => this.staff.bars[i]);
+    return stateOf(bars.map((bar) => !!bar && hasClef(bar, clef, ottava)));
+  }
+
+  /**
+   * Writes a clef on this track from the cursor's bar to the next clef change (or on the selected
+   * bars). Pressed again where it is already, the clef is taken off: the bars go back to the clef
+   * before them. One undo step.
+   */
+  setClef(clef: model.Clef, ottava: model.Ottavia) {
+    if (this.kind === "drums") return this.refuse("Clefs can't be changed on drum tracks");
+    const staff = this.staff;
+    const [first, last] = this.selectedBarRange();
+    const range = clefRange(staff, first, this._selection ? last : undefined);
+    const off = this.clefState(clef, ottava) === "on";
+    const next = off ? clefBefore(staff, range[0]) : { clef, ottava };
+    if (this.barIndexes(range).every((i) => hasClef(staff.bars[i]!, next.clef, next.ottava))) {
+      return this.refuse(`Already a ${clefName(clef, ottava)}`);
+    }
+    const name = clefName(next.clef, next.ottava);
+    this.run(
+      off ? "Remove clef" : "Change clef",
+      () => this.barIndexes(range).flatMap((i) => [...barContent(staff.bars[i]!)]),
+      () => applyClef(staff, range, next.clef, next.ottava),
+      range[0] === range[1]
+        ? `Bar ${range[0] + 1}: ${name}`
+        : `Bars ${range[0] + 1}–${range[1] + 1}: ${name}`,
+    );
+  }
+
+  /** Whether the selected bars (or the cursor's) end with a barline of `style`. */
+  barlineState(style: BarlineStyle): ToggleState {
+    return stateOf(
+      this.barIndexes(this.selectedBarRange()).map((i) => barlineOf(this.score, i) === style),
+    );
+  }
+
+  /**
+   * Ends the cursor's bar (or every selected bar) with a barline of `style`, on all tracks.
+   * Pressed again where it is already, the bars end with a normal barline. One undo step.
+   */
+  setBarline(style: BarlineStyle) {
+    const range = this.selectedBarRange();
+    const next = style !== "normal" && this.barlineState(style) === "on" ? "normal" : style;
+    const bars = this.barIndexes(range);
+    if (bars.every((i) => barlineOf(this.score, i) === next)) return;
+    const label = BARLINES.find((b) => b.style === next)!.label;
+    this.run(
+      next === "normal" ? "Remove barline" : "Change barline",
+      () => masterBarContent(this.score, range[0], range[1]),
+      () => {
+        for (const i of bars) applyBarline(this.score, i, next);
+      },
+      bars.length === 1 ? `${label} after bar ${range[0] + 1}` : `${label}s`,
+    );
+  }
+
+  /** The bars a "repeat the previous `count` bars" sign goes on: one or two per selected bar. */
+  private barRepeatTargets(count: 1 | 2): number[] | null {
+    const [from, to] = this.selectedBarRange();
+    if (count === 1) {
+      const bars = this.barIndexes([from, to]);
+      return bars.every((i) => barRepeatBars(this.staff, i, 1)) ? bars : null;
+    }
+    const bars: number[] = [];
+    for (let i = from; i === from || i + 1 <= to; i += 2) {
+      const pair = barRepeatBars(this.staff, i, 2);
+      if (!pair) return bars.length > 0 ? bars : null;
+      bars.push(...pair);
+    }
+    return bars;
+  }
+
+  /** Whether a bar repeat sign of `count` bars is on the selected bars (or the cursor's). */
+  barRepeatState(count: 1 | 2): ToggleState {
+    const bars = this.barIndexes(this.selectedBarRange()).map((i) => this.staff.bars[i]);
+    return stateOf(bars.map((bar) => barRepeatOf(bar) === count));
+  }
+
+  /** Whether there are enough bars before the cursor's bar for the sign (and a next one for two). */
+  canRepeatBars(count: 1 | 2): boolean {
+    return this.barRepeatState(count) === "on" || this.barRepeatTargets(count) !== null;
+  }
+
+  /** Whether putting the sign there would replace notes (the palette asks first). */
+  barRepeatReplacesMusic(count: 1 | 2): boolean {
+    if (this.barRepeatState(count) === "on") return false;
+    const bars = this.barRepeatTargets(count) ?? [];
+    return bars.some((i) => barHasMusic(this.staff.bars[i]!));
+  }
+
+  /**
+   * Puts a "repeat the previous bar" (or "previous two bars") sign on the cursor's bar or the
+   * selected bars of this track, replacing their music; playback repeats the bars before it.
+   * Pressed again where the sign is, takes it off. One undo step.
+   */
+  setBarRepeat(count: 1 | 2) {
+    const staff = this.staff;
+    if (this.barRepeatState(count) === "on") {
+      const bars = [
+        ...new Set(
+          this.barIndexes(this.selectedBarRange()).flatMap((i) => barRepeatGroup(staff, i)),
+        ),
+      ];
+      this.run(
+        "Remove bar repeat",
+        () => bars.flatMap((i) => [...barContent(staff.bars[i]!)]),
+        () => removeBarRepeat(staff, bars),
+        "Bar repeat removed",
+      );
+      return;
+    }
+    const bars = this.barRepeatTargets(count);
+    if (!bars) {
+      return this.refuse(
+        count === 1
+          ? "A bar repeat needs a bar before it"
+          : "A two-bar repeat needs two bars before it and one after",
+      );
+    }
+    // Signs already there that share a bar with the new ones go as a whole.
+    const touched = [...new Set([...bars, ...bars.flatMap((i) => barRepeatGroup(staff, i))])];
+    this._selection = null;
+    this.run(
+      "Add bar repeat",
+      () => touched.flatMap((i) => [...barContent(staff.bars[i]!)]),
+      () => {
+        removeBarRepeat(staff, touched);
+        applyBarRepeat(staff, bars, count);
+        this._cursor.beat = 0;
+      },
+      count === 1 ? "Repeat the previous bar" : "Repeat the previous two bars",
+    );
+  }
+
+  /** The other bar of a two-bar repeat sign at the cursor (its sign goes when this bar is edited). */
+  private barRepeatPartners(): object[] {
+    const index = this._cursor.bar;
+    return barRepeatGroup(this.staff, index)
+      .filter((i) => i !== index)
+      .map((i) => this.staff.bars[i]!);
+  }
+
+  /** Inside an edit: writing into a bar with a repeat sign takes the sign off. */
+  private clearBarRepeatAtCursor() {
+    const group = barRepeatGroup(this.staff, this._cursor.bar);
+    if (group.length > 0) removeBarRepeat(this.staff, group);
   }
 
   /** Bends the cursor's note (or every selected note); null removes the bend. */

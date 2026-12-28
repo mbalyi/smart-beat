@@ -134,15 +134,20 @@ export function exportScore(
 }
 
 /** The notation signs a format leaves out, and what the format is called in the warnings. */
-const LACKING: Partial<Record<ExportFormat, { product: string; signs: NotationSign[] }>> = {
-  gp5: { product: "Guitar Pro 5", signs: ["ornaments"] },
-  gp4: { product: "Guitar Pro 4", signs: ["ornaments"] },
-  gp3: { product: "Guitar Pro 3", signs: ["ornaments"] },
-  mscz: { product: "MuseScore", signs: ["ornaments"] },
-  mscx: { product: "MuseScore", signs: ["ornaments"] },
-  musicxml: { product: "MusicXML export", signs: ["ornaments"] },
-  mxl: { product: "MusicXML export", signs: ["ornaments"] },
-};
+const LACKING: Partial<Record<ExportFormat, { product: string; signs: NotationSign[] }>> = (() => {
+  const gp5: NotationSign[] = ["ornaments", "clefs", "dashedBarlines", "barRepeats"];
+  const museScore: NotationSign[] = [...gp5, "doubleBarlines"];
+  const musicXml: NotationSign[] = gp5;
+  return {
+    gp5: { product: "Guitar Pro 5", signs: gp5 },
+    gp4: { product: "Guitar Pro 4", signs: gp5 },
+    gp3: { product: "Guitar Pro 3", signs: gp5 },
+    mscz: { product: "MuseScore", signs: museScore },
+    mscx: { product: "MuseScore", signs: museScore },
+    musicxml: { product: "MusicXML export", signs: musicXml },
+    mxl: { product: "MusicXML export", signs: musicXml },
+  };
+})();
 
 function buildFile(score: Score, format: ExportFormat, mix: MixerSettings | null): ExportResult {
   const result = writeFile(score, format, mix);
