@@ -171,14 +171,6 @@ export function WorkspaceToolbar({
           <span className="max-2xl:sr-only">Open</span>
         </Button>
         {actions}
-        {favourite && (
-          <FavouriteButton
-            item={tabFavourite(favourite.path)}
-            name={favourite.name}
-            size="icon-sm"
-            variant="outline"
-          />
-        )}
         <div className="flex gap-1" role="group" aria-label="History" data-tour="history">
           <Button
             variant="outline"
@@ -413,6 +405,18 @@ export function WorkspaceToolbar({
           {practice}
           {/* The practice mix (#83); no room for it in the smallest windows. */}
           {practiceMix && <div className="max-sm:hidden">{practiceMix}</div>}
+          {/* The song's star (#279), at the end of this row: in the header's row it made the first
+              edit's "Edited" badge wrap the controls onto a second line at 1280 px. Below sm it
+              would add a row of its own; File › Add to Favourites remains there. */}
+          {favourite && (
+            <FavouriteButton
+              item={tabFavourite(favourite.path)}
+              name={favourite.name}
+              size="icon-sm"
+              variant="outline"
+              className="ml-auto max-sm:hidden"
+            />
+          )}
         </div>
       </header>
     </>
