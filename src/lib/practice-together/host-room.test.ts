@@ -561,6 +561,18 @@ describe("kicking and banning", () => {
     expect(host.room.grants.canEdit(bob)).toBe(false);
   });
 
+  it("a kicked player comes back view-only in Edit together too, where players join able to edit", async () => {
+    const host = makeHost({ mode: "cowrite" });
+    await join(host, "Ann");
+    const ann = host.room.snapshot.peers![0]!.id;
+    expect(host.room.grants.canEdit(ann)).toBe(true);
+    host.room.kick(ann);
+    expect(host.room.grants.canEdit(ann)).toBe(false);
+    // The host can still let them edit again.
+    host.room.grants.set(ann, true);
+    expect(host.room.grants.canEdit(ann)).toBe(true);
+  });
+
   it("ignores a kick or a ban of someone who is not there", async () => {
     const host = makeHost();
     await join(host, "Ann");

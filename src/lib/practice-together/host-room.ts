@@ -434,8 +434,10 @@ export class HostRoom {
 
   /** The host removes a guest. It is told, and it may come back with the code. */
   kick(id: string) {
-    // A kicked player who comes back is view-only again.
-    this.grants.drop(id);
+    // A kicked player who comes back is view-only again, in Edit together too (where players
+    // join able to edit, so forgetting their setting would let them edit at once).
+    this.grants.set(id, false);
+    this.grants.asking.delete(id);
     this.seats.get(id)?.session.dismiss("kicked");
   }
 
