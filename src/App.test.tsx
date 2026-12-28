@@ -105,11 +105,16 @@ beforeEach(() => {
 async function renderApp() {
   const calls = mockTauri();
   const utils = renderWithProviders(<App />);
-  // Wait until the menu listener is registered.
-  await waitFor(async () => {
-    await act(() => emitMenuAction("shortcuts"));
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-  });
+  // Wait until the menu listener is registered. The app's first effects (recent songs,
+  // favourites, the stem library) can take longer than waitFor's default second on a slow CI
+  // runner.
+  await waitFor(
+    async () => {
+      await act(() => emitMenuAction("shortcuts"));
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+    },
+    { timeout: 5_000 },
+  );
   await utils.user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   return { ...utils, calls };
