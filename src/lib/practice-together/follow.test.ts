@@ -101,8 +101,12 @@ describe("followScroll", () => {
     expect(followScroll({ x: 10, y: 10, w: 20, h: 40 }, view)).toBeNull();
   });
   it("scrolls just far enough to bring the beat in", () => {
-    expect(followScroll({ x: 10, y: 900, w: 20, h: 40 }, view)).toEqual({ left: 0, top: 640 });
-    expect(followScroll({ x: 1000, y: 10, w: 20, h: 40 }, view)).toEqual({ left: 620, top: 0 });
+    expect(followScroll({ x: 10, y: 900, w: 20, h: 40 }, view)).toEqual({ left: 0, top: 664 });
+    expect(followScroll({ x: 1000, y: 10, w: 20, h: 40 }, view)).toEqual({ left: 644, top: 0 });
+  });
+  it("keeps room around a beat that only just fits, so its cursor is not cut at the edge", () => {
+    // The beat ends 4 px above the bottom: without room, the view would not move at all.
+    expect(followScroll({ x: 10, y: 200, w: 20, h: 96 }, view)).toEqual({ left: 0, top: 20 });
   });
   it("does nothing without a place to go", () => {
     expect(followScroll(null, view)).toBeNull();

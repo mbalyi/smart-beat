@@ -122,11 +122,13 @@ test.describe("Practice together: player badges and following a player", () => {
     await followAnn(app);
     const cursor = app.getByTestId("remote-cursor");
     await expect(cursor).toHaveAttribute("data-player", "Ann");
-    await expect(cursor).toBeInViewport();
+    // Her note itself, whole (the cursor's wrapper has no size of its own).
+    const note = cursor.getByTestId("remote-note");
+    await expect(note).toBeInViewport({ ratio: 1 });
     // She moves to another track: the view goes with her.
     await annAt(app, "t0", 2);
     await expect(scoreRegion(app)).toHaveAccessibleName("Score: Guitar");
-    await expect(cursor).toBeInViewport();
+    await expect(note).toBeInViewport({ ratio: 1 });
     await expect(followingAnn(app)).toBeVisible();
     // Following sends no edit of the host's own: only where the host's cursor is.
     expect((await edits(app)).filter((e) => e.k === "ops")).toEqual([]);

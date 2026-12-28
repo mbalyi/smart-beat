@@ -54,8 +54,21 @@ export function followScroll(
   view: ScrollView,
 ): { left: number; top: number } | null {
   if (!target) return null;
-  return scrollToShow(target, view);
+  // A little room around the beat, so their cursor is not cut by the edge of the view (or hidden
+  // under a scrollbar) when the view only just brings it in.
+  const x = Math.max(0, target.x - FOLLOW_MARGIN);
+  const y = Math.max(0, target.y - FOLLOW_MARGIN);
+  const padded = {
+    x,
+    y,
+    w: target.x + target.w + FOLLOW_MARGIN - x,
+    h: target.y + target.h + FOLLOW_MARGIN - y,
+  };
+  return scrollToShow(padded, view);
 }
+
+/** Room (px) kept around the followed beat when the view scrolls to it. */
+export const FOLLOW_MARGIN = 24;
 
 /** Keys that scroll the score or move the cursor in it: pressed by the player, following ends. */
 const MOVING_KEYS = new Set([
