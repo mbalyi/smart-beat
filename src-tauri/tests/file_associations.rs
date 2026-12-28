@@ -52,12 +52,53 @@ fn each_type_has_what_macos_linux_and_windows_need() {
             association["mimeType"].is_string(),
             "{name}: mimeType (Linux)"
         );
-        // Without an exported type macOS has no UTI for the extension and greys the app out.
-        let identifier = association["exportedType"]["identifier"].as_str();
+        // Without a type macOS has no UTI for the extension and greys the app out: either the
+        // system's own type (`contentTypes`) or one Smart Beat declares (`exportedType`).
+        let exported = association["exportedType"]["identifier"].as_str();
+        let system = association["contentTypes"].as_array();
         assert!(
-            identifier.is_some_and(|id| id.starts_with("com.mbalyi.smartbeat.")),
-            "{name}: exportedType.identifier"
+            exported.is_some_and(|id| id.starts_with("com.mbalyi.smartbeat."))
+                || system.is_some_and(|types| !types.is_empty()),
+            "{name}: exportedType.identifier or contentTypes"
         );
         assert_eq!(association["role"], "Editor", "{name}: role");
     }
+}
+
+fn association_for(ext: &str) -> Value {
+    associations()
+        .into_iter()
+        .find(|a| a["ext"].as_array().unwrap().iter().any(|e| e == ext))
+        .unwrap_or_else(|| panic!("no association for .{ext}"))
+}
+
+/// macOS gives `.mid` and `.midi` the system type `public.midi-audio`. A type of Smart Beat's
+/// own for them is never assigned, so no MIDI file would match (issue #288). Tauri writes
+/// `contentTypes` as `LSItemContentTypes`, and ignores them when there is an `exportedType`.
+#[test]
+fn midi_uses_the_system_type_and_both_linux_mime_types() {
+    let midi = association_for("mid");
+    assert_eq!(midi["ext"], serde_json::json!(["mid", "midi"]));
+    assert_eq!(
+        midi["contentTypes"],
+        serde_json::json!(["public.midi-audio"])
+    );
+    assert!(
+        midi.get("exportedType").is_none(),
+        "an exportedType would replace public.midi-audio in LSItemContentTypes"
+    );
+    // The .desktop file's MimeType= joins the associations' mimeType with ';'.
+    let mime: Vec<&str> = midi["mimeType"].as_str().unwrap().split(';').collect();
+    assert_eq!(mime, ["audio/midi", "audio/x-midi"]);
+}
+
+/// Guitar Pro has no system type: Smart Beat's own type is what makes `.gp*` files open (#190).
+#[test]
+fn guitar_pro_keeps_its_own_exported_type() {
+    let gp = association_for("gp");
+    assert_eq!(
+        gp["exportedType"]["identifier"],
+        "com.mbalyi.smartbeat.guitarpro"
+    );
+    assert!(gp.get("contentTypes").is_none());
 }

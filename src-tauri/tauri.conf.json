@@ -95,11 +95,8 @@
         "description": "MIDI file",
         "role": "Editor",
         "rank": "Default",
-        "mimeType": "audio/midi",
-        "exportedType": {
-          "identifier": "com.mbalyi.smartbeat.midi",
-          "conformsTo": ["public.midi-audio"]
-        }
+        "mimeType": "audio/midi;audio/x-midi",
+        "contentTypes": ["public.midi-audio"]
       },
       {
         "ext": ["musicxml", "mxl"],
