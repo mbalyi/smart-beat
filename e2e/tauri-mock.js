@@ -622,8 +622,10 @@
         return null;
       case "practice_leave":
         return null;
+      // Off unless a test sets `window.__practiceSignal = { available: true }` before the app
+      // loads (practice-together-room-code.spec.ts, #270).
       case "practice_signal_available":
-        return false;
+        return window.__practiceSignal?.available ?? false;
       case "practice_signal_create":
         return "ABCD-EFGH";
       case "practice_signal_join":
