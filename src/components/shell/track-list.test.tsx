@@ -618,11 +618,11 @@ describe("TrackList", () => {
     ).toHaveTextContent("Empty lane · drop audio here or use Import audio");
     expect(within(row).queryByTestId("empty-lane")).toBeNull();
     // Each lane takes the next stem colour by default.
-    expect(
-      within(container).getByTestId("lane-row-lane-b").querySelector("span[aria-hidden='true']"),
-    ).toHaveStyle({
-      backgroundColor: "var(--stem-drums)",
-    });
+    // The inline declaration: computed styles resolve var(), and tests load no theme.
+    const swatch = within(container)
+      .getByTestId("lane-row-lane-b")
+      .querySelector<HTMLElement>("span[aria-hidden='true']");
+    expect(swatch?.style.backgroundColor).toBe("var(--stem-drums)");
   });
 
   it("draws all of a clip that runs past the score, and offers the bars it needs", async () => {

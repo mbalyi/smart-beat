@@ -62,7 +62,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["app", "dmg", "msi", "nsis", "appimage", "deb", "rpm"],
     "externalBin": ["binaries/smart-beat-plugin-helper"],
     "fileAssociations": [
       {

@@ -296,8 +296,9 @@ describe("Stem page: the transport", () => {
 
   it("draws each stem's waveform in its own stem colour", () => {
     setup();
-    expect(screen.getByTestId("waveform-path-bass")).toHaveStyle({ color: "var(--stem-bass)" });
-    expect(screen.getByTestId("waveform-path-drums")).toHaveStyle({ color: "var(--stem-drums)" });
+    // The inline declaration: computed styles resolve var(), and tests load no theme.
+    expect(screen.getByTestId("waveform-path-bass").style.color).toBe("var(--stem-bass)");
+    expect(screen.getByTestId("waveform-path-drums").style.color).toBe("var(--stem-drums)");
   });
 
   it("seeks when a waveform is clicked", () => {

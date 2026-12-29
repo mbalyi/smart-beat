@@ -4,7 +4,7 @@ version = "1.3.1"
 description = "Smart Beat desktop app (Tauri core)"
 authors = ["Mark Balyi"]
 edition = "2024"
-rust-version = "1.93"
+rust-version = "1.94"
 license = "PolyForm-Noncommercial-1.0.0"
 homepage = "https://github.com/mbalyi/smart-beat"
 repository = "https://github.com/mbalyi/smart-beat"
@@ -16,15 +16,15 @@ default-run = "smart-beat"
 name = "smart_beat_lib"
 
 [build-dependencies]
-tauri-build = { version = "2.7", features = [] }
+tauri-build = { version = "2.8", features = [] }
 # Builds the vendored muscriptor.cpp (native/).
 cmake = "0.1"
 
 [dependencies]
 # Lock-free queue for live MIDI notes into the audio thread (ADR 0006).
 crossbeam-queue = "0.3"
-tauri = { version = "2.12", features = [] }
-tauri-plugin-dialog = "2.8"
+tauri = { version = "2.13", features = [] }
+tauri-plugin-dialog = "2.9"
 # In-app updates from GitHub Releases (docs/release.md) and the relaunch after installing one.
 tauri-plugin-updater = "2.14"
 tauri-plugin-process = "2.4"
@@ -40,6 +40,7 @@ lewton = "0.10"
 cpal = "0.18"
 realfft = "3.5"
 hound = "3.5"
+# Held at 0.4: 0.5 refuses captures older than .nam format 0.5.0, which may be in a user's library.
 nam-rs = "0.4"
 # Third-party plugin hosting (#80): VST3 via vst3-host (MIT) with its
 # out-of-process helper, CLAP via clack (MIT OR Apache-2.0) inside the same
@@ -54,7 +55,9 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 # Rust (Apache-2.0); decoding goes through symphonia's flac feature above.
 flacenc = { version = "0.5", default-features = false, features = ["par"] }
 tauri-plugin-opener = "2.7"
-ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
+# Held at 3.5: from 3.6 the "rustls" feature brings aws-lc-rs as a second TLS crypto provider next
+# to the updater's ring, and rustls then cannot pick a default by itself.
+ureq = { version = "~3.5", default-features = false, features = ["rustls", "json"] }
 # Opt-in crash reports (src/crash_reports.rs, docs/crash-reports.md): errors only. No default
 # features, so no contexts, debug images, logs, metrics, session tracking or second HTTP stack:
 # only the backtrace and panic helpers and the ureq transport (the same ureq as above).
@@ -63,7 +66,7 @@ sentry = { version = "0.49", default-features = false, features = ["backtrace", 
 tract-onnx = "0.23"
 # Checks the piano model files after the download (src/recording/piano_model.rs).
 sha2 = "0.11"
-sevenz-rust2 = { version = "0.25", default-features = false }
+sevenz-rust2 = { version = "0.30", default-features = false }
 # Cloud sign-in (#187): random PKCE verifiers and OAuth tokens in the OS keychain
 # (macOS Keychain, Windows Credential Manager, Linux Secret Service). The "v1" feature selects the
 # platform stores (apple-native, windows-native, zbus Secret Service).
@@ -72,7 +75,7 @@ keyring = { version = "4", default-features = false, features = ["v1"] }
 # Practice together (#258): every IPv4 address of this computer, so a room code can be made for
 # each network (Wi-Fi, a cable, a link-local 169.254.x.x link). "link-local" keeps the
 # 169.254.x.x addresses, which the crate drops on Windows otherwise. MIT OR BSD-3-Clause.
-if-addrs = { version = "0.15", features = ["link-local"] }
+if-addrs = { version = "0.16", features = ["link-local"] }
 # MIDI input from pad controllers, keyboards and drum kits (ADR 0006); MIT.
 midir = "0.11.2"
 
@@ -106,15 +109,16 @@ windows = { version = "0.62", features = [
 
 # Linux: "Host a network" (#258) asks NetworkManager over D-Bus for a Wi-Fi hotspot. The same zbus
 # the keychain (keyring) already pulls in, so there is no second copy.
+# 5.19.2 or newer: older releases can be cut off from D-Bus (RUSTSEC-2026-0724).
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = "5.19"
+zbus = "5.19.2"
 
 [dev-dependencies]
 # ABI types for the original synthetic CLAP fixture, built by rustc in tests.
 clap-sys = "0.5"
 # Tests src/service_url.rs, which build.rs includes.
 url = "2"
-tauri = { version = "2.12", features = ["test"] }
+tauri = { version = "2.13", features = ["test"] }
 # Decodes the updater public key in tauri.conf.json (tests/updater_config.rs).
 base64 = "0.23"
 # Decodes the exported `.m4a` in the tests (the app itself only reads the formats above).
