@@ -313,6 +313,16 @@ pub fn stop() -> Result<(), String> {
     }
 }
 
+/// Clears voices and tails without deactivating (`clap_plugin.reset`).
+pub fn reset() -> Result<(), String> {
+    match audio().lock().unwrap().proc_.as_mut() {
+        Some(ClapProc::Started(started)) => started.reset(),
+        Some(ClapProc::Stopped(stopped)) => stopped.reset(),
+        None => return Err("No plugin loaded".to_string()),
+    }
+    Ok(())
+}
+
 /// Re-activates the plugin at a new sample rate.
 pub fn reconfigure(sample_rate: f64) -> Result<(), String> {
     let stopped = {

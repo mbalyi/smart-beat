@@ -1,11 +1,18 @@
 //! Smart Beat out-of-process plugin helper (#80).
 //!
-//! The VST3 half is vendored from `vst3-host-helper` (`vst3-host` 0.10.0, MIT
-//! — attribution in `public/third-party-licenses.txt`) and extended here with
-//! CLAP hosting: a `.clap` file takes the CLAP path (`clap_voice`), a `.vst3`
-//! bundle the VST3 path below.
+//! The VST3 half is vendored from the helper runtime of `vst3-host` 0.13.1
+//! (`process_isolation::run_helper_process`, MIT — attribution in
+//! `public/third-party-licenses.txt`) and extended here with CLAP hosting: a
+//! `.clap` file takes the CLAP path (`clap_voice`), a `.vst3` bundle the VST3
+//! path below.
 //! Lifecycle commands use `vst3_host::process_isolation`; mapped audio uses
 //! `audio::plugin_wire`, shared with the engine. Audio samples never enter JSON.
+//!
+//! ## Protocol
+//!
+//! Protocol v2: the first line must be `Hello`, anything else ends the process.
+//! See [`CAPABILITIES`] for what is offered. A command this helper does not
+//! know or cannot run is answered with `UnsupportedCommand`.
 //!
 //! Runs a single plugin in isolation from the audio engine. It is intentionally
 //! a thin wrapper around the libraries' own (in-process) public APIs: every
@@ -31,8 +38,23 @@ use std::sync::{Arc, Mutex};
 use vst3_host::{
     Plugin, Vst3Host,
     audio::AudioBuffers,
-    process_isolation::{HostCommand, HostResponse, ProtocolChannel},
+    process_isolation::{
+        HostCommand, HostResponse, PROCESS_ISOLATION_CAP_HANDSHAKE,
+        PROCESS_ISOLATION_CAP_NATIVE_GUI, PROCESS_ISOLATION_CAP_TYPED_ERRORS,
+        PROCESS_ISOLATION_PROTOCOL_VERSION, ProtocolChannel,
+    },
 };
+
+/// What `Hello` offers. Native editor windows exist on macOS only. The
+/// library's shared-memory realtime transport is left out on purpose: audio
+/// goes over our own mapping (`audio::plugin_wire`).
+const CAPABILITIES: u32 = PROCESS_ISOLATION_CAP_HANDSHAKE
+    | PROCESS_ISOLATION_CAP_TYPED_ERRORS
+    | if cfg!(target_os = "macos") {
+        PROCESS_ISOLATION_CAP_NATIVE_GUI
+    } else {
+        0
+    };
 
 /// The loaded plugin: VST3 holds the in-process instance, CLAP keeps its
 /// main-thread state in `clap_voice` and only the audio processor is shared
@@ -68,10 +90,16 @@ fn main() {
         let stdin = io::stdin();
         let mut sample_rate = 44100.0;
         let mut audio = None;
+        let mut negotiated = false;
         for line in stdin.lock().lines() {
-            let Some(command) =
-                parse_line(line, &mut protocol, &plugin, &mut sample_rate, &mut audio)
-            else {
+            let Some(command) = parse_line(
+                line,
+                &mut negotiated,
+                &mut protocol,
+                &plugin,
+                &mut sample_rate,
+                &mut audio,
+            ) else {
                 continue;
             };
             if matches!(command, HostCommand::Shutdown) {
@@ -88,6 +116,7 @@ fn main() {
 /// go through the existing main-thread dispatcher for both plugin formats.
 fn parse_line(
     line: io::Result<String>,
+    negotiated: &mut bool,
     protocol: &mut ProtocolChannel,
     plugin: &SharedPlugin,
     sample_rate: &mut f64,
@@ -100,7 +129,13 @@ fn parse_line(
     if line.trim().is_empty() {
         return None;
     }
-    match serde_json::from_str::<Command>(&line) {
+    let command = serde_json::from_str::<Command>(&line);
+    if let Some(response) = handshake(command.as_ref().ok(), negotiated) {
+        respond(protocol, &response);
+        // A refused host gets nothing more: leave through the shutdown path.
+        return (!*negotiated).then_some(HostCommand::Shutdown);
+    }
+    match command {
         Ok(Command::Host(command)) => Some(command),
         Ok(Command::Audio(command)) => {
             let response = match command {
@@ -122,10 +157,89 @@ fn parse_line(
             respond(protocol, &response);
             None
         }
-        Err(error) => {
-            respond(protocol, &err("Invalid command", error));
+        Err(_) => {
+            respond(protocol, &rejection(&line));
             None
         }
+    }
+}
+
+/// The mandatory version and capability exchange. Returns the reply when the
+/// line is the handshake's to answer; `negotiated` stays false after a refusal.
+fn handshake(command: Option<&Command>, negotiated: &mut bool) -> Option<HostResponse> {
+    match command {
+        Some(Command::Host(HostCommand::Hello {
+            protocol_version,
+            required_capabilities,
+        })) => {
+            let missing = required_capabilities & !CAPABILITIES;
+            *negotiated = *protocol_version == PROCESS_ISOLATION_PROTOCOL_VERSION && missing == 0;
+            Some(if *negotiated {
+                HostResponse::Hello {
+                    protocol_version: PROCESS_ISOLATION_PROTOCOL_VERSION,
+                    capabilities: CAPABILITIES,
+                }
+            } else {
+                HostResponse::Error {
+                    message: format!(
+                        "Plugin helper protocol mismatch: the host asked for version \
+                         {protocol_version} with missing capabilities {missing:#x}, the helper \
+                         speaks version {PROCESS_ISOLATION_PROTOCOL_VERSION}"
+                    ),
+                }
+            })
+        }
+        Some(Command::Host(HostCommand::Shutdown)) => None,
+        _ if *negotiated => None,
+        _ => Some(HostResponse::Error {
+            message: format!(
+                "Plugin helper protocol mismatch: missing the version \
+                 {PROCESS_ISOLATION_PROTOCOL_VERSION} handshake"
+            ),
+        }),
+    }
+}
+
+/// The name of a command in its wire form (`"Name"` or `{"Name": {…}}`).
+fn wire_name(value: serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::String(name) => Some(name),
+        serde_json::Value::Object(map) if map.len() == 1 => map.keys().next().cloned(),
+        _ => None,
+    }
+}
+
+/// The reply to a line that is no command. `Command` is untagged, so its own
+/// error never says why: ask the two enums it is made of.
+fn rejection(line: &str) -> HostResponse {
+    let errors = [
+        serde_json::from_str::<HostCommand>(line).err(),
+        serde_json::from_str::<AudioCommand>(line).err(),
+    ];
+    let fault = errors
+        .iter()
+        .flatten()
+        .find(|e| !e.to_string().starts_with("unknown variant"));
+    if let Some(error) = fault {
+        return err("Invalid command", error);
+    }
+    match serde_json::from_str(line).ok().and_then(wire_name) {
+        Some(command) => HostResponse::UnsupportedCommand {
+            command,
+            message: "The plugin helper does not know this command".to_string(),
+        },
+        None => err("Invalid command", "not a command"),
+    }
+}
+
+/// Refuses a command the helper understands but does not carry out.
+fn unsupported(command: &HostCommand, message: &str) -> HostResponse {
+    HostResponse::UnsupportedCommand {
+        command: serde_json::to_value(command)
+            .ok()
+            .and_then(wire_name)
+            .unwrap_or_default(),
+        message: message.to_string(),
     }
 }
 
@@ -197,6 +311,14 @@ fn err<E: std::fmt::Display>(prefix: &str, e: E) -> HostResponse {
     }
 }
 
+/// A full MIDI queue has its own reply: the helper is fine, the host may retry.
+fn midi_err(prefix: &str, e: vst3_host::Error) -> HostResponse {
+    match e {
+        vst3_host::Error::MidiQueueFull => HostResponse::MidiQueueFull,
+        other => err(prefix, other),
+    }
+}
+
 /// A controller/lifecycle request to execute on the UI thread.
 #[cfg(target_os = "macos")]
 struct MainRequest {
@@ -259,7 +381,7 @@ fn load_vst3(
 }
 
 /// Handles the command subset a CLAP plugin supports: lifecycle, stereo
-/// audio, state and latency. Anything else is a clear error, never silent.
+/// audio, state and latency. Anything else is refused, never silent.
 fn handle_clap(command: HostCommand, plugin: &SharedPlugin, sample_rate: &mut f64) -> HostResponse {
     match command {
         HostCommand::LoadPlugin {
@@ -328,6 +450,12 @@ fn handle_clap(command: HostCommand, plugin: &SharedPlugin, sample_rate: &mut f6
             },
             Err(e) => err("StopProcessing", e),
         },
+        HostCommand::ResetProcessing => match clap_voice::reset() {
+            Ok(()) => HostResponse::Success {
+                message: "processing reset".to_string(),
+            },
+            Err(e) => err("ResetProcessing", e),
+        },
         HostCommand::Reconfigure {
             sample_rate: sr, ..
         } => match clap_voice::reconfigure(sr) {
@@ -360,19 +488,32 @@ fn handle_clap(command: HostCommand, plugin: &SharedPlugin, sample_rate: &mut f6
             samples: clap_voice::latency_samples(),
         },
         HostCommand::TailSamples => HostResponse::TailSamples { samples: 0 },
-        // The macOS main loop handles these with a real window; elsewhere the
-        // helper has no window to attach to.
-        HostCommand::CreateGui | HostCommand::CloseGui => HostResponse::Error {
-            message: "CLAP editors need the macOS helper window".to_string(),
-        },
-        _ => HostResponse::Error {
-            message: "This operation is only supported for VST3 plugins".to_string(),
-        },
+        other => unsupported(&other, "This operation is only supported for VST3 plugins"),
+    }
+}
+
+/// Why a command is refused whatever the plugin format, if it is.
+fn refusal(command: &HostCommand) -> Option<&'static str> {
+    match command {
+        // The macOS main loop answers these before they get here.
+        HostCommand::CreateGui
+        | HostCommand::CloseGui
+        | HostCommand::FocusGui
+        | HostCommand::QueryGuiState
+        | HostCommand::ServiceGui => Some("Plugin editors need the macOS helper window"),
+        HostCommand::ResizeGui { .. } => Some("The editor window cannot be resized"),
+        HostCommand::AttachRealtimeTransport { .. } | HostCommand::DetachRealtimeTransport => {
+            Some("Plugin audio uses Smart Beat's own shared memory")
+        }
+        _ => None,
     }
 }
 
 /// Handle non-GUI commands against the shared plugin. The macOS main loop handles GUI commands.
 fn handle(command: HostCommand, plugin: &SharedPlugin, sample_rate: &mut f64) -> HostResponse {
+    if let Some(reason) = refusal(&command) {
+        return unsupported(&command, reason);
+    }
     // A `.clap` load, or any command for an already CLAP-loaded plugin, takes
     // the CLAP path. A `.vst3` load over a CLAP plugin unloads it first.
     let clap_load =
@@ -459,6 +600,46 @@ fn handle(command: HostCommand, plugin: &SharedPlugin, sample_rate: &mut f64) ->
             Ok(position) => HostResponse::TransportPosition { position },
             Err(e) => err("TransportPosition", e),
         }),
+        HostCommand::SetTransportState { state } => {
+            with(plugin, |p| match p.set_transport_state(state) {
+                Ok(()) => HostResponse::Success {
+                    message: "transport state set".into(),
+                },
+                Err(e) => err("SetTransportState", e),
+            })
+        }
+        HostCommand::TransportState => with(plugin, |p| match p.transport_state() {
+            Ok(state) => HostResponse::TransportState { state },
+            Err(e) => err("TransportState", e),
+        }),
+        HostCommand::ContinuousTimeSamples => with(plugin, |p| match p.continuous_time_samples() {
+            Ok(samples) => HostResponse::ContinuousTimeSamples { samples },
+            Err(e) => err("ContinuousTimeSamples", e),
+        }),
+        HostCommand::SetRecording { recording } => {
+            with(plugin, |p| match p.set_recording(recording) {
+                Ok(()) => HostResponse::Success {
+                    message: "recording state set".into(),
+                },
+                Err(e) => err("SetRecording", e),
+            })
+        }
+        HostCommand::SetCycle { active, cycle } => {
+            with(plugin, |p| match p.set_cycle(active, cycle) {
+                Ok(()) => HostResponse::Success {
+                    message: "cycle state set".into(),
+                },
+                Err(e) => err("SetCycle", e),
+            })
+        }
+        HostCommand::SetBarPosition { bar_position_music } => {
+            with(plugin, |p| match p.set_bar_position(bar_position_music) {
+                Ok(()) => HostResponse::Success {
+                    message: "bar position set".into(),
+                },
+                Err(e) => err("SetBarPosition", e),
+            })
+        }
         HostCommand::LoadPlugin {
             path,
             sample_rate: sr,
@@ -496,6 +677,12 @@ fn handle(command: HostCommand, plugin: &SharedPlugin, sample_rate: &mut f64) ->
             },
             Err(e) => err("StopProcessing", e),
         }),
+        HostCommand::ResetProcessing => with(plugin, |p| match p.reset_processing() {
+            Ok(()) => HostResponse::Success {
+                message: "processing reset".to_string(),
+            },
+            Err(e) => err("ResetProcessing", e),
+        }),
         HostCommand::Reconfigure {
             sample_rate: sr,
             block_size,
@@ -530,6 +717,14 @@ fn handle(command: HostCommand, plugin: &SharedPlugin, sample_rate: &mut f64) ->
                     message: "parameter scheduled".to_string(),
                 },
                 Err(e) => err("SetParameterAt", e),
+            })
+        }
+        HostCommand::SetParameterBatch { changes } => {
+            with(plugin, |p| match p.set_parameter_batch(&changes) {
+                Ok(()) => HostResponse::Success {
+                    message: "parameter batch scheduled".to_string(),
+                },
+                Err(e) => err("SetParameterBatch", e),
             })
         }
         HostCommand::SetTempo { bpm } => with(plugin, |p| match p.set_tempo(bpm) {
@@ -573,7 +768,7 @@ fn handle(command: HostCommand, plugin: &SharedPlugin, sample_rate: &mut f64) ->
             Ok(()) => HostResponse::Success {
                 message: "midi sent".to_string(),
             },
-            Err(e) => err("SendMidi", e),
+            Err(e) => midi_err("SendMidi", e),
         }),
         HostCommand::SendMidiAt {
             event,
@@ -583,7 +778,26 @@ fn handle(command: HostCommand, plugin: &SharedPlugin, sample_rate: &mut f64) ->
                 Ok(()) => HostResponse::Success {
                     message: "midi sent".to_string(),
                 },
-                Err(e) => err("SendMidiAt", e),
+                Err(e) => midi_err("SendMidiAt", e),
+            }
+        }),
+        HostCommand::SendMidiNoteTunedAt {
+            channel,
+            note,
+            velocity,
+            tuning_cents,
+            sample_offset,
+        } => with(plugin, |p| {
+            let Some(ch) = vst3_host::MidiChannel::from_index(channel) else {
+                return HostResponse::Error {
+                    message: format!("SendMidiNoteTunedAt: invalid channel index {channel}"),
+                };
+            };
+            match p.send_midi_note_tuned_at(note, velocity, ch, tuning_cents, sample_offset) {
+                Ok(()) => HostResponse::Success {
+                    message: "tuned midi note sent".to_string(),
+                },
+                Err(e) => midi_err("SendMidiNoteTunedAt", e),
             }
         }),
         HostCommand::SendPluginEvent { event } => {
@@ -591,14 +805,14 @@ fn handle(command: HostCommand, plugin: &SharedPlugin, sample_rate: &mut f64) ->
                 Ok(()) => HostResponse::Success {
                     message: "plugin event sent".to_string(),
                 },
-                Err(e) => err("SendPluginEvent", e),
+                Err(e) => midi_err("SendPluginEvent", e),
             })
         }
         HostCommand::MidiPanic => with(plugin, |p| match p.midi_panic() {
             Ok(()) => HostResponse::Success {
                 message: "MIDI panic queued".to_string(),
             },
-            Err(e) => err("MidiPanic", e),
+            Err(e) => midi_err("MidiPanic", e),
         }),
         HostCommand::SetBusActive {
             media_type,
@@ -825,6 +1039,7 @@ fn handle(command: HostCommand, plugin: &SharedPlugin, sample_rate: &mut f64) ->
             note,
             velocity,
             sample_offset,
+            tuning_cents,
         } => with(plugin, |p| {
             let Some(ch) = vst3_host::MidiChannel::from_index(channel) else {
                 return HostResponse::Error {
@@ -832,9 +1047,9 @@ fn handle(command: HostCommand, plugin: &SharedPlugin, sample_rate: &mut f64) ->
                 };
             };
             // The in-process plugin allocates the per-voice NoteId; return its raw id.
-            match p.note_on_at(ch, note, velocity, sample_offset) {
+            match p.note_on_tuned_at(ch, note, velocity, tuning_cents, sample_offset) {
                 Ok(id) => HostResponse::NoteStarted { note_id: id.raw() },
-                Err(e) => err("NoteOn", e),
+                Err(e) => midi_err("NoteOn", e),
             }
         }),
         HostCommand::NoteOff {
@@ -845,7 +1060,7 @@ fn handle(command: HostCommand, plugin: &SharedPlugin, sample_rate: &mut f64) ->
                 Ok(()) => HostResponse::Success {
                     message: "note off".to_string(),
                 },
-                Err(e) => err("NoteOff", e),
+                Err(e) => midi_err("NoteOff", e),
             }
         }),
         HostCommand::SendNoteExpression {
@@ -863,7 +1078,7 @@ fn handle(command: HostCommand, plugin: &SharedPlugin, sample_rate: &mut f64) ->
                 Ok(()) => HostResponse::Success {
                     message: "note expression sent".to_string(),
                 },
-                Err(e) => err("SendNoteExpression", e),
+                Err(e) => midi_err("SendNoteExpression", e),
             }
         }),
         // Note: the public API enumerates bus 0 / channel 0 (the conventional MPE bus); the
@@ -918,12 +1133,11 @@ fn handle(command: HostCommand, plugin: &SharedPlugin, sample_rate: &mut f64) ->
             Ok(flags) => HostResponse::RestartFlags { bits: flags.bits() },
             Err(error) => err("ServiceHostRequests", error),
         }),
-        HostCommand::CreateGui | HostCommand::CloseGui => HostResponse::Error {
-            message: "GUI commands require the macOS main-thread dispatcher".into(),
-        },
         HostCommand::Shutdown => HostResponse::Success {
             message: "shutting down".to_string(),
         },
+        // `HostCommand` is non-exhaustive (`Hello` is answered in `parse_line`).
+        other => unsupported(&other, "The plugin helper does not support this command"),
     }
 }
 
@@ -953,10 +1167,16 @@ mod macos {
                 let stdin = io::stdin();
                 let mut sample_rate = 44100.0;
                 let mut audio = None;
+                let mut negotiated = false;
                 for line in stdin.lock().lines() {
-                    let Some(command) =
-                        parse_line(line, &mut protocol, &plugin, &mut sample_rate, &mut audio)
-                    else {
+                    let Some(command) = parse_line(
+                        line,
+                        &mut negotiated,
+                        &mut protocol,
+                        &plugin,
+                        &mut sample_rate,
+                        &mut audio,
+                    ) else {
                         continue;
                     };
                     if matches!(command, HostCommand::Shutdown) {
@@ -1029,6 +1249,8 @@ mod macos {
                 };
                 let response = match req.command {
                     HostCommand::CreateGui => {
+                        // A second view cannot be attached to an open editor.
+                        close_editor_window(plugin, window.take());
                         let opened = if is_clap(plugin) {
                             open_clap_editor_window(mtm, &app)
                         } else {
@@ -1048,8 +1270,27 @@ mod macos {
                             message: "editor closed".into(),
                         }
                     }
+                    HostCommand::FocusGui => match window.as_deref().filter(|w| is_open(w)) {
+                        Some(w) => {
+                            w.makeKeyAndOrderFront(None);
+                            app.activate();
+                            HostResponse::Success {
+                                message: "editor focused".into(),
+                            }
+                        }
+                        None => HostResponse::Error {
+                            message: "Plugin editor is not open".into(),
+                        },
+                    },
+                    // Native events are pumped below on every turn: servicing is just a look.
+                    HostCommand::QueryGuiState | HostCommand::ServiceGui => {
+                        gui_state(window.as_deref())
+                    }
                     command => {
-                        if matches!(command, HostCommand::LoadPlugin { .. }) {
+                        if matches!(
+                            command,
+                            HostCommand::LoadPlugin { .. } | HostCommand::UnloadPlugin
+                        ) {
                             close_editor_window(plugin, window.take());
                         }
                         handle(command, plugin, &mut sample_rate)
@@ -1073,6 +1314,25 @@ mod macos {
         }
 
         close_editor_window(plugin, window.take());
+    }
+
+    /// Whether the editor window is still on screen or in the Dock (not closed by the user).
+    fn is_open(window: &NSWindow) -> bool {
+        window.isVisible() || window.isMiniaturized()
+    }
+
+    /// The reply to `QueryGuiState`. A window that exists but is not open was
+    /// closed with its title-bar button.
+    fn gui_state(window: Option<&NSWindow>) -> HostResponse {
+        let open = window.filter(|w| is_open(w));
+        let size = open.and_then(|w| w.contentView()).map(|v| v.frame().size);
+        HostResponse::GuiState {
+            is_open: open.is_some(),
+            closed_by_user: window.is_some() && open.is_none(),
+            width: size.map_or(0, |s| s.width as i32),
+            height: size.map_or(0, |s| s.height as i32),
+            can_resize: false,
+        }
     }
 
     /// Whether the loaded plugin (if any) is a CLAP plugin.
@@ -1217,6 +1477,90 @@ mod macos {
         }
         if let Some(w) = window {
             w.close();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hello(version: u32, required: u32) -> Command {
+        Command::Host(HostCommand::Hello {
+            protocol_version: version,
+            required_capabilities: required,
+        })
+    }
+
+    #[test]
+    fn handshake_accepts_what_the_library_host_requires() {
+        let mut negotiated = false;
+        let command = hello(
+            PROCESS_ISOLATION_PROTOCOL_VERSION,
+            vst3_host::process_isolation::PROCESS_ISOLATION_REQUIRED_CAPABILITIES,
+        );
+        let reply = handshake(Some(&command), &mut negotiated);
+        assert!(negotiated);
+        assert!(matches!(
+            reply,
+            Some(HostResponse::Hello { protocol_version: 2, capabilities }) if capabilities == CAPABILITIES
+        ));
+        // Later commands pass through, and so do unreadable lines.
+        let next = Command::Host(HostCommand::LatencySamples);
+        assert!(handshake(Some(&next), &mut negotiated).is_none());
+        assert!(handshake(None, &mut negotiated).is_none());
+    }
+
+    #[test]
+    fn handshake_refuses_hosts_that_skip_or_mismatch_it() {
+        use vst3_host::process_isolation::PROCESS_ISOLATION_CAP_REALTIME_IPC;
+        let attach = Command::Audio(AudioCommand::AttachAudio {
+            path: "audio".into(),
+            version: 2,
+        });
+        for command in [
+            Some(Command::Host(HostCommand::LatencySamples)),
+            Some(attach),
+            Some(hello(1, 0)),
+            Some(hello(
+                PROCESS_ISOLATION_PROTOCOL_VERSION,
+                PROCESS_ISOLATION_CAP_REALTIME_IPC,
+            )),
+            None,
+        ] {
+            let mut negotiated = false;
+            let reply = handshake(command.as_ref(), &mut negotiated);
+            assert!(matches!(reply, Some(HostResponse::Error { .. })));
+            assert!(!negotiated);
+        }
+        let shutdown = Command::Host(HostCommand::Shutdown);
+        assert!(handshake(Some(&shutdown), &mut false).is_none());
+    }
+
+    #[test]
+    fn unknown_and_unsupported_commands_are_typed_refusals() {
+        for line in [r#""FromTheFuture""#, r#"{"FromTheFuture":{"x":1}}"#] {
+            assert!(matches!(
+                rejection(line),
+                HostResponse::UnsupportedCommand { command, .. } if command == "FromTheFuture"
+            ));
+        }
+        for line in [r#"{"ProcessShared":{}}"#, r#"{"SetTempo":{}}"#, "{"] {
+            assert!(matches!(rejection(line), HostResponse::Error { .. }));
+        }
+        let plugin: SharedPlugin = Arc::new(Mutex::new(Some(Loaded::Clap)));
+        for (command, name) in [
+            (
+                HostCommand::DetachRealtimeTransport,
+                "DetachRealtimeTransport",
+            ),
+            (HostCommand::MidiPanic, "MidiPanic"),
+            (HostCommand::TransportState, "TransportState"),
+        ] {
+            assert!(matches!(
+                handle(command, &plugin, &mut 48_000.0),
+                HostResponse::UnsupportedCommand { command, .. } if command == name
+            ));
         }
     }
 }

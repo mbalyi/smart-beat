@@ -224,7 +224,13 @@ static FACTORY: clap_plugin_factory = clap_plugin_factory {
     get_plugin_descriptor: Some(descriptor),
     create_plugin: Some(create),
 };
-unsafe extern "C" fn entry_init(_: *const c_char) -> bool {
+unsafe extern "C" fn entry_init(path: *const c_char) -> bool {
+    // A test that must know whether any plugin code ran puts `<path>.witness`
+    // next to its own copy of this plugin and looks for `<path>.ran`.
+    let path = CStr::from_ptr(path).to_string_lossy();
+    if std::path::Path::new(&format!("{path}.witness")).exists() {
+        let _ = std::fs::write(format!("{path}.ran"), b"");
+    }
     true
 }
 unsafe extern "C" fn entry_deinit() {}

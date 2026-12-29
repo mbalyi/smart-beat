@@ -37,15 +37,24 @@ app plugins are unavailable ("Third-party plugins need the desktop app").
   through shared protocol types. Lifecycle and small processing requests use
   JSON on stdin/stdout; stereo samples stay in a fixed-size shared-memory
   mapping. The host retains its private temporary backing file until the
-  helper exits. A protocol version check rejects incompatible helpers. The helper
+  helper exits. The helper
   claims the protocol channel away from stdout before loading anything,
   because third-party plugins print and a stray line would desynchronise
   every later command from its reply.
+- **Host and helper agree on the protocol first.** The helper speaks
+  process-isolation protocol v2: the first message is `Hello` with the version
+  and the required capabilities, and a host that skips it or asks for something
+  else gets an error and the helper exits. The helper offers the handshake,
+  typed errors and, on macOS, native editor windows. It does not offer the
+  library's shared-memory realtime transport (audio uses Smart Beat's own
+  mapping), and editor windows cannot be resized from the host. A command it
+  does not know or cannot run for the loaded format is answered with
+  `UnsupportedCommand`.
 - **The engine drives audio, not the plugin's extras.** The worker sends
   stereo blocks in and reads stereo blocks out, plus lifecycle, latency, and
   preset save/load. The plugin never needs anything back from the host: CLAP
-  host callbacks are no-ops. Unsupported operations answer with a clear error,
-  never silence.
+  host callbacks are no-ops. Unsupported operations are refused, never silently
+  ignored.
 - **The audio thread never waits.** It drops input blocks into a ring of 256
   slots (64 frames each) and takes finished blocks from another, both with
   `try_lock`. Buffers and native mutexes are initialized off the audio thread.
@@ -176,7 +185,7 @@ made with the staging hook disabled. Both `pnpm tauri build` and
   allows MIT and Apache-2.0.
 - Shared-memory mapping uses `memmap2` (MIT OR Apache-2.0); the test fixture
   uses the existing `clap-sys` ABI definitions (MIT OR Apache-2.0).
-- The helper binary derives from `vst3-host` 0.10.0 (MIT); attribution is in
+- The helper binary derives from `vst3-host` 0.13.1 (MIT); attribution is in
   `public/third-party-licenses.txt`, shipped with the installer and shown in
   Help › Open-Source Licenses (see [`licensing.md`](licensing.md)).
 - The plugins themselves stay the user's own files: Smart Beat never ships,

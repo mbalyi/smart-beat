@@ -46,7 +46,7 @@ nam-rs = "0.4"
 # out-of-process helper, CLAP via clack (MIT OR Apache-2.0) inside the same
 # helper. No default features: we use neither crate's audio backend, only
 # hosting + isolation (AppKit windowing is used directly, no window-handle interop).
-vst3-host = { version = "0.11", default-features = false, features = ["process-isolation"] }
+vst3-host = { version = "0.13", default-features = false, features = ["process-isolation"] }
 clack-host = "0.2"
 clack-extensions = { version = "0.2", features = ["audio-ports", "gui", "latency", "state", "clack-host"] }
 symphonia = { version = "0.6", default-features = false, features = ["mp3", "wav", "pcm", "flac", "ogg", "vorbis", "aiff", "isomp4", "aac"] }
