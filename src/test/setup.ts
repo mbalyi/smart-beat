@@ -14,9 +14,26 @@ class ResizeObserverStub {
   disconnect() {}
 }
 globalThis.ResizeObserver ??= ResizeObserverStub;
-Element.prototype.hasPointerCapture ??= () => false;
-Element.prototype.releasePointerCapture ??= () => {};
-Element.prototype.setPointerCapture ??= () => {};
+// alphaTab fills this gap with a polyfill that has no disconnect(), which the Radix tooltip calls,
+// so put a complete one in place before alphaTab loads.
+class IntersectionObserverStub {
+  readonly root = null;
+  readonly rootMargin = "0px";
+  readonly scrollMargin = "0px";
+  readonly thresholds: readonly number[] = [0];
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+  takeRecords(): IntersectionObserverEntry[] {
+    return [];
+  }
+}
+globalThis.IntersectionObserver ??= IntersectionObserverStub;
+// Always replaced: jsdom's own pointer capture only knows pointers that the browser started, so it
+// throws for the pointer events that tests dispatch.
+Element.prototype.hasPointerCapture = () => false;
+Element.prototype.releasePointerCapture = () => {};
+Element.prototype.setPointerCapture = () => {};
 Element.prototype.scrollIntoView ??= () => {};
 
 beforeEach(() => {
