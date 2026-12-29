@@ -283,6 +283,8 @@ pub mod windows {
     pub trait Shell {
         /// The program that opens `.mid` files now, None when it cannot be read.
         fn midi_handler(&self) -> Option<PathBuf>;
+        /// The ProgId that opens `.mid` files now (the user's choice), None when it cannot be read.
+        fn midi_progid(&self) -> Option<String>;
         /// This program, None when it cannot be read.
         fn current_exe(&self) -> Option<PathBuf>;
         /// `Software\RegisteredApplications` in `hive` has a "Smart Beat" value.
@@ -313,16 +315,33 @@ pub mod windows {
         text.to_lowercase()
     }
 
+    /// The MSI's advertised ProgIds (`{productName}.{ext}` in Tauri's main.wxs). Their open command
+    /// is an advertised one, so the program read for it may not be the plain path of this exe.
+    pub const MSI_PROGIDS: [&str; 2] = ["Smart Beat.mid", "Smart Beat.midi"];
+
+    /// The ProgId is one of the MSI's own (ProgIds ignore case).
+    pub fn is_smart_beat_progid(progid: &str) -> bool {
+        MSI_PROGIDS
+            .iter()
+            .any(|own| own.eq_ignore_ascii_case(progid.trim()))
+    }
+
     /// The two paths name the same program (Windows paths ignore case).
     pub fn same_exe(a: &Path, b: &Path) -> bool {
         normalize(a) == normalize(b)
     }
 
     pub fn status(shell: &impl Shell) -> MidiDefaultApp {
-        let is_default = shell
+        let by_exe = shell
             .midi_handler()
             .zip(shell.current_exe())
             .map(|(handler, exe)| same_exe(&handler, &exe));
+        let by_progid = shell.midi_progid().map(|id| is_smart_beat_progid(&id));
+        let is_default = match (by_exe, by_progid) {
+            (Some(true), _) | (_, Some(true)) => Some(true),
+            (None, None) => None,
+            _ => Some(false),
+        };
         MidiDefaultApp {
             supported: true,
             is_default,
@@ -348,49 +367,15 @@ pub mod windows {
     #[cfg(windows)]
     impl<R: Runtime> Shell for System<'_, R> {
         fn midi_handler(&self) -> Option<PathBuf> {
-            use std::ffi::OsString;
-            use std::os::windows::ffi::OsStringExt;
+            use ::windows::Win32::UI::Shell::ASSOCSTR_EXECUTABLE;
 
-            use ::windows::Win32::UI::Shell::{
-                ASSOCF_NONE, ASSOCSTR_EXECUTABLE, AssocQueryStringW,
-            };
-            use ::windows::core::{PWSTR, w};
+            assoc_string(ASSOCSTR_EXECUTABLE).map(PathBuf::from)
+        }
 
-            let mut len = 0u32;
-            // SAFETY: with no buffer the call only writes the length it needs into `len`.
-            let sized = unsafe {
-                AssocQueryStringW(
-                    ASSOCF_NONE,
-                    ASSOCSTR_EXECUTABLE,
-                    w!(".mid"),
-                    w!("open"),
-                    None,
-                    &mut len,
-                )
-            };
-            if sized.is_err() || len == 0 {
-                return None;
-            }
-            let mut buffer = vec![0u16; len as usize];
-            // SAFETY: `buffer` holds `len` UTF-16 units, as the call was told.
-            let read = unsafe {
-                AssocQueryStringW(
-                    ASSOCF_NONE,
-                    ASSOCSTR_EXECUTABLE,
-                    w!(".mid"),
-                    w!("open"),
-                    Some(PWSTR(buffer.as_mut_ptr())),
-                    &mut len,
-                )
-            };
-            if read.is_err() {
-                return None;
-            }
-            let end = buffer
-                .iter()
-                .position(|&unit| unit == 0)
-                .unwrap_or(buffer.len());
-            Some(PathBuf::from(OsString::from_wide(&buffer[..end])))
+        fn midi_progid(&self) -> Option<String> {
+            use ::windows::Win32::UI::Shell::ASSOCSTR_PROGID;
+
+            assoc_string(ASSOCSTR_PROGID).map(|id| id.to_string_lossy().into_owned())
         }
 
         fn current_exe(&self) -> Option<PathBuf> {
@@ -431,6 +416,45 @@ pub mod windows {
                 .open_url(uri, None::<&str>)
                 .map_err(|e| failed(format!("Could not open Default apps in Settings ({e}).")))
         }
+    }
+
+    /// What the shell associates with `.mid` for the open verb (`kind`), None when it says nothing.
+    #[cfg(windows)]
+    fn assoc_string(kind: ::windows::Win32::UI::Shell::ASSOCSTR) -> Option<std::ffi::OsString> {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::OsStringExt;
+
+        use ::windows::Win32::UI::Shell::{ASSOCF_NONE, AssocQueryStringW};
+        use ::windows::core::{PWSTR, w};
+
+        let mut len = 0u32;
+        // SAFETY: with no buffer the call only writes the length it needs into `len`.
+        let sized =
+            unsafe { AssocQueryStringW(ASSOCF_NONE, kind, w!(".mid"), w!("open"), None, &mut len) };
+        if sized.is_err() || len == 0 {
+            return None;
+        }
+        let mut buffer = vec![0u16; len as usize];
+        // SAFETY: `buffer` holds `len` UTF-16 units, as the call was told.
+        let read = unsafe {
+            AssocQueryStringW(
+                ASSOCF_NONE,
+                kind,
+                w!(".mid"),
+                w!("open"),
+                Some(PWSTR(buffer.as_mut_ptr())),
+                &mut len,
+            )
+        };
+        if read.is_err() {
+            return None;
+        }
+        let end = buffer
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(buffer.len());
+        let text = OsString::from_wide(&buffer[..end]);
+        (!text.is_empty()).then_some(text)
     }
 }
 
@@ -795,6 +819,7 @@ mod tests {
 
         struct FakeShell {
             handler: Option<PathBuf>,
+            progid: Option<String>,
             exe: Option<PathBuf>,
             user: bool,
             machine: bool,
@@ -806,6 +831,7 @@ mod tests {
             fn new(handler: Option<&str>) -> Self {
                 Self {
                     handler: handler.map(PathBuf::from),
+                    progid: None,
                     exe: Some(PathBuf::from(EXE)),
                     user: false,
                     machine: false,
@@ -818,6 +844,10 @@ mod tests {
         impl Shell for FakeShell {
             fn midi_handler(&self) -> Option<PathBuf> {
                 self.handler.clone()
+            }
+
+            fn midi_progid(&self) -> Option<String> {
+                self.progid.clone()
             }
 
             fn current_exe(&self) -> Option<PathBuf> {
@@ -886,6 +916,22 @@ mod tests {
                 }
             );
             let shell = FakeShell::new(Some(r"C:\Program Files\VideoLAN\VLC\vlc.exe"));
+            assert_eq!(windows::status(&shell).is_default, Some(false));
+        }
+
+        /// An MSI install: the advertised open command may not read back as this exe's path.
+        #[test]
+        fn status_counts_the_msi_progid_as_smart_beat() {
+            let mut shell = FakeShell::new(Some(r"C:\Windows\System32\msiexec.exe"));
+            shell.progid = Some("smart beat.mid".to_owned());
+            assert_eq!(windows::status(&shell).is_default, Some(true));
+
+            let mut shell = FakeShell::new(None);
+            shell.progid = Some("Smart Beat.midi".to_owned());
+            assert_eq!(windows::status(&shell).is_default, Some(true));
+
+            let mut shell = FakeShell::new(None);
+            shell.progid = Some("VLC.mid".to_owned());
             assert_eq!(windows::status(&shell).is_default, Some(false));
         }
 
