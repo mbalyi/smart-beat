@@ -72,18 +72,41 @@ export function MidiDefaultPrompt({
   const waiting = state !== null && !open && !answered;
   useEffect(() => {
     if (!waiting || blocked) return;
+    let live = true;
     let quietSince: number | null = null;
+    // Read again once per wait: the interval may tick again before the dialog's render lands.
+    let checked = false;
+    // The state was read at the start: while the question waited, the user may have made Smart
+    // Beat the default in Settings (or answered in another window), so read both again first.
+    const openIfStillWanted = async () => {
+      checked = true;
+      try {
+        const now = midiDefaultPromptAnswered() ? null : await getMidiDefaultApp();
+        if (!live) return;
+        if (offersMidiDefault(now)) {
+          setState(now);
+          setOpen(true);
+        } else setAnswered(true);
+      } catch (e) {
+        console.warn("Could not read the default app for MIDI files", e);
+        if (live) setAnswered(true);
+      }
+    };
     const look = () => {
+      if (checked) return;
       if (!startupIsQuiet()) {
         quietSince = null;
         return;
       }
       quietSince ??= Date.now();
-      if (Date.now() - quietSince >= settleMs) setOpen(true);
+      if (Date.now() - quietSince >= settleMs) void openIfStillWanted();
     };
     look();
     const timer = window.setInterval(look, Math.min(POLL_MS, Math.max(settleMs, 1)));
-    return () => window.clearInterval(timer);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
   }, [waiting, blocked, settleMs]);
 
   const answer = (value: MidiDefaultAnswer) => {

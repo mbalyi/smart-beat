@@ -75,7 +75,8 @@ describe("MidiDefaultPrompt", () => {
     renderPrompt();
     await settle();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(calls.filter((c) => c.cmd === "midi_default_app")).toHaveLength(1);
+    // The first start read the state, and read it again just before asking; the next one none.
+    expect(calls.filter((c) => c.cmd === "midi_default_app")).toHaveLength(2);
   });
 
   it("counts Escape as Not now", async () => {
@@ -160,6 +161,22 @@ describe("MidiDefaultPrompt", () => {
 
     rerenderBlocked(false);
     expect(await findPrompt()).toBeInTheDocument();
+  });
+
+  it("does not ask when Smart Beat became the default while it waited (Settings)", async () => {
+    const calls = mockTauri();
+    backend.midiDefault = { ...NOT_DEFAULT };
+    const { rerenderBlocked } = renderPrompt({ blocked: true });
+    await settle();
+
+    // Help › Settings › Open MIDI files with Smart Beat, while the question was waiting.
+    backend.midiDefault = { ...NOT_DEFAULT, isDefault: true };
+    rerenderBlocked(false);
+    await settle();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(makes(calls)).toBe(0);
+    // Not an answer of the user's: nothing is remembered.
+    expect(localStorage.getItem(MIDI_DEFAULT_PROMPT_KEY)).toBeNull();
   });
 
   it("waits for the splash and for other dialogs to go", async () => {
