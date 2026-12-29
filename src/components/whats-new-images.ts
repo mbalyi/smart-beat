@@ -35,6 +35,7 @@ const HOME_CARD: Record<string, HomeCard> = {
   "blank-continuous-view": "Open, play and practice",
   "notation-symbols": "Write tabs and scores",
   "all-tracks-clipboard": "Write tabs and scores",
+  "midi-default-app": "Open, play and practice",
   // 1.3
   "hybrid-lanes": "Audio tracks & editing",
   "audio-lanes": "Audio tracks & editing",

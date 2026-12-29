@@ -64,6 +64,8 @@ describe("error counter categories", () => {
       write_score_file: "file",
       add_recent_file: "file",
       take_pending_open_files: "file",
+      midi_default_app: "file",
+      make_midi_default_app: "file",
       load_mixer_settings: "settings",
       write_project_settings: "settings",
       update_menu_state: "settings",

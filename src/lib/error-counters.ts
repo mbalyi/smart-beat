@@ -60,6 +60,8 @@ const UNCOUNTED = new Set([
 
 /** Command-name prefixes (and exact names) per area; the first match wins. */
 const AREA_RULES: ReadonlyArray<readonly [ErrorArea, RegExp]> = [
+  // Which app opens MIDI files (#288): before `midi_`, which is the MIDI devices of the audio area.
+  ["file", /^(midi_default_app|make_midi_default_app)$/],
   ["plugin", /^(plugins?_|audio_plugin_)/],
   ["audio", /^(audio_|library_|soundfonts_|kits_|midi_)/],
   ["export", /^export_/],

@@ -11,6 +11,7 @@ import {
   type Favourite,
   type MenuAction,
   type MenuState,
+  type MidiDefaultApp,
   type MixerSettings,
   type MonitorParams,
   type Shortcut,
@@ -30,6 +31,13 @@ export const APP_INFO: AppInfo = {
   tauriVersion: "2.12.0",
   os: "macos",
   arch: "aarch64",
+};
+
+/** What `midi_default_app` returns unless a test sets `backend.midiDefault`: already the default. */
+export const MIDI_DEFAULT: MidiDefaultApp = {
+  supported: true,
+  isDefault: true,
+  opensSettings: false,
 };
 
 /** Same shape the Rust `menu_shortcuts` command returns on macOS. */
@@ -193,6 +201,13 @@ export const backend = {
   usage: { enabled: true, available: false, noticeSeen: true },
   /** Crash report settings (on by default); `available` means the core has a DSN. */
   crashReports: { enabled: true, available: false },
+  /**
+   * Whether Smart Beat opens MIDI files by default (`midi_default_app`). Smart Beat already is
+   * the default unless a test says otherwise, so the one-time prompt never shows by accident.
+   */
+  midiDefault: { ...MIDI_DEFAULT } as MidiDefaultApp,
+  /** Makes `make_midi_default_app` fail with this message. */
+  midiDefaultError: null as string | null,
   /** The separated songs `stems_list` returns (newest first). */
   stemSongs: [] as StemSong[],
   /** `.sbstems` paths the system opened before the page was listening (the Rust queue). */
@@ -262,6 +277,8 @@ export function mockTauri(overrides: Record<string, CommandHandler> = {}): IpcCa
   backend.projectSettings.clear();
   backend.usage = { enabled: true, available: false, noticeSeen: true };
   backend.crashReports = { enabled: true, available: false };
+  backend.midiDefault = { ...MIDI_DEFAULT };
+  backend.midiDefaultError = null;
   backend.stemSongs = [];
   backend.bundleSong = { ...STEM_SONG, id: "bbbbbbbbbbbbbbbb", name: "Opened Song" };
   backend.pendingStemBundles = [];
@@ -575,6 +592,16 @@ export function mockTauri(overrides: Record<string, CommandHandler> = {}): IpcCa
             enabled: (args as { enabled: boolean }).enabled,
           };
           return backend.crashReports;
+        // MIDI files (#288): `make_midi_default_app` sets the default and reads it back; on
+        // Windows (`opensSettings`) it only opens Settings, so the state stays as it was.
+        case "midi_default_app":
+          return backend.midiDefault;
+        case "make_midi_default_app":
+          if (backend.midiDefaultError) fail("io", backend.midiDefaultError);
+          if (!backend.midiDefault.opensSettings) {
+            backend.midiDefault = { ...backend.midiDefault, isDefault: true };
+          }
+          return backend.midiDefault;
         case "plugin:dialog|save":
           return backend.saveResult;
         case "update_menu_state":

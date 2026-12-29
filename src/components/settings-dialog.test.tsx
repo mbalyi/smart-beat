@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 
 import { SettingsDialog } from "@/components/settings-dialog";
 import {
@@ -44,7 +44,7 @@ describe("SettingsDialog", () => {
     expect(screen.getByTestId("settings-title-art")).toHaveAttribute("alt", "");
     expect(
       screen.getByText(
-        "Choose your audio input and MIDI devices, connect your cloud storage and decide what you share.",
+        "Choose your audio input and MIDI devices, connect your cloud storage, open MIDI files with Smart Beat and decide what you share.",
       ),
     ).toBeInTheDocument();
     await expectNoA11yViolations();
@@ -55,7 +55,7 @@ describe("SettingsDialog", () => {
     backend.usage = { enabled: true, available: true, noticeSeen: true };
     const { user } = renderSettings();
 
-    const toggle = await screen.findByRole("switch");
+    const toggle = await screen.findByRole("switch", { name: "Share anonymous usage counts" });
     await user.click(toggle);
     await waitFor(() => expect(backend.usage.enabled).toBe(false));
     expect(toggle).not.toBeChecked();
@@ -73,7 +73,7 @@ describe("SettingsDialog", () => {
     backend.usage = { enabled: true, available: true, noticeSeen: true };
     const { user } = renderSettings();
 
-    const toggle = await screen.findByRole("switch");
+    const toggle = await screen.findByRole("switch", { name: "Share anonymous usage counts" });
     await user.click(toggle);
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -96,7 +96,11 @@ describe("SettingsDialog", () => {
     expect(toggle).toHaveAccessibleDescription(/error message is never sent/);
     expect(toggle).toHaveAccessibleDescription(/stops sending at once/);
     // Independent from the usage counters, which have no switch in this build.
-    expect(screen.getAllByRole("switch")).toHaveLength(1);
+    expect(
+      within(screen.getByRole("region", { name: "Privacy and usage statistics" })).getAllByRole(
+        "switch",
+      ),
+    ).toHaveLength(1);
     await expectNoA11yViolations();
   });
 
@@ -186,7 +190,9 @@ describe("SettingsDialog", () => {
     renderSettings();
 
     expect(await screen.findByText(/does not collect any usage statistics/)).toBeInTheDocument();
-    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("switch", { name: "Share anonymous usage counts" }),
+    ).not.toBeInTheDocument();
   });
 
   it("explains an unavailable settings store", async () => {
@@ -459,5 +465,150 @@ describe("SettingsDialog: cloud folder", () => {
     expect(
       calls.some((c) => /usage|telemetry/i.test(c.cmd) && c.cmd !== "get_usage_settings"),
     ).toBe(false);
+  });
+});
+
+describe("SettingsDialog: Open MIDI files with Smart Beat (#288)", () => {
+  const SWITCH = { name: "Open MIDI files with Smart Beat" };
+
+  it("shows that Smart Beat opens MIDI files, and how to pick another app", async () => {
+    mockTauri();
+    renderSettings();
+
+    const files = await screen.findByRole("region", { name: "Files" });
+    const toggle = await within(files).findByRole("switch", SWITCH);
+    expect(toggle).toBeChecked();
+    // Smart Beat cannot undo the system default itself.
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAccessibleDescription(/Get Info.*Open with.*Change All/);
+    await expectNoA11yViolations();
+  });
+
+  it("turns on: makes Smart Beat the default and shows the state read back", async () => {
+    const calls = mockTauri();
+    backend.midiDefault = { supported: true, isDefault: false, opensSettings: false };
+    const { user } = renderSettings();
+
+    const toggle = await screen.findByRole("switch", SWITCH);
+    expect(toggle).not.toBeChecked();
+    expect(toggle).toBeEnabled();
+    await user.click(toggle);
+
+    await waitFor(() => expect(toggle).toBeChecked());
+    expect(toggle).toBeDisabled();
+    expect(calls.filter((c) => c.cmd === "make_midi_default_app")).toHaveLength(1);
+  });
+
+  it("stays off after Windows opened Default apps, and checks again", async () => {
+    const calls = mockTauri();
+    backend.midiDefault = { supported: true, isDefault: false, opensSettings: true };
+    const { user } = renderSettings();
+
+    const toggle = await screen.findByRole("switch", SWITCH);
+    expect(toggle).toHaveAccessibleDescription(/Windows asks you to choose Smart Beat yourself/);
+    await user.click(toggle);
+
+    expect(await screen.findByText(/MIDI files still open in another app/)).toHaveAttribute(
+      "role",
+      "status",
+    );
+    expect(toggle).not.toBeChecked();
+
+    // The user picked Smart Beat in Windows Settings.
+    backend.midiDefault = { ...backend.midiDefault, isDefault: true };
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(toggle).toBeChecked());
+    expect(screen.queryByRole("button", { name: "Check again" })).not.toBeInTheDocument();
+    expect(calls.filter((c) => c.cmd === "midi_default_app")).toHaveLength(2);
+  });
+
+  it("reads the choice again when the window comes back into focus", async () => {
+    mockTauri();
+    backend.midiDefault = { supported: true, isDefault: false, opensSettings: true };
+    const { user } = renderSettings();
+
+    const toggle = await screen.findByRole("switch", SWITCH);
+    await user.click(toggle);
+    await screen.findByRole("button", { name: "Check again" });
+
+    backend.midiDefault = { ...backend.midiDefault, isDefault: true };
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => expect(toggle).toBeChecked());
+  });
+
+  it("offers a button to Default apps when Windows does not say which app it is", async () => {
+    const calls = mockTauri();
+    backend.midiDefault = { supported: true, isDefault: null, opensSettings: true };
+    const { user } = renderSettings();
+
+    const button = await screen.findByRole("button", { name: "Open Default apps settings" });
+    expect(screen.queryByRole("switch", SWITCH)).not.toBeInTheDocument();
+    await user.click(button);
+    await waitFor(() =>
+      expect(calls.filter((c) => c.cmd === "make_midi_default_app")).toHaveLength(1),
+    );
+    expect(await screen.findByRole("button", { name: "Check again" })).toBeInTheDocument();
+  });
+
+  it("keeps the switch, not the Windows button, when Linux cannot read the default", async () => {
+    const calls = mockTauri();
+    backend.midiDefault = { supported: true, isDefault: null, opensSettings: false };
+    const { user } = renderSettings();
+
+    const toggle = await screen.findByRole("switch", SWITCH);
+    expect(
+      screen.queryByRole("button", { name: "Open Default apps settings" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Windows/)).not.toBeInTheDocument();
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).toBeChecked());
+    expect(calls.filter((c) => c.cmd === "make_midi_default_app")).toHaveLength(1);
+  });
+
+  it("says so when this version cannot set it", async () => {
+    mockTauri();
+    backend.midiDefault = { supported: false, isDefault: false, opensSettings: false };
+    renderSettings();
+
+    expect(
+      await screen.findByText(/cannot choose the app that opens MIDI files/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("switch", SWITCH)).not.toBeInTheDocument();
+  });
+
+  it("says why it could not be made the default, and stays off", async () => {
+    mockTauri();
+    backend.midiDefault = { supported: true, isDefault: false, opensSettings: false };
+    backend.midiDefaultError = "Launch Services said no";
+    const { user } = renderSettings();
+
+    const toggle = await screen.findByRole("switch", SWITCH);
+    await user.click(toggle);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Smart Beat could not be made the default app for MIDI files. Launch Services said no",
+    );
+    expect(toggle).not.toBeChecked();
+    expect(toggle).toBeEnabled();
+  });
+
+  it("explains a state that cannot be read", async () => {
+    mockTauri({
+      midi_default_app: () => {
+        throw { kind: "io", message: "no access" };
+      },
+    });
+    renderSettings();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /The app that opens MIDI files could not be read\. no access/,
+    );
+  });
+
+  it("is not offered in the browser", async () => {
+    renderSettings();
+    await screen.findByText(/does not collect any usage statistics/);
+    expect(screen.queryByRole("region", { name: "Files" })).not.toBeInTheDocument();
   });
 });

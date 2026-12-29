@@ -19,6 +19,7 @@ function renderDialog(state: UpdaterState, overrides: Partial<Updater> = {}) {
     checkNow: vi.fn(),
     install: vi.fn(),
     dismiss: vi.fn(),
+    autoCheckPending: false,
     ...overrides,
   };
   return { updater, ...renderWithProviders(<UpdateDialog updater={updater} />) };

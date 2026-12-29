@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Smart Beat MSI fragment (`bundle > windows > wix > fragmentPaths` and `componentRefs` in
+  tauri.conf.json), issue #288.
+
+  Tauri's main.wxs already registers the advertised ProgIds "Smart Beat.mid" and "Smart Beat.midi"
+  (`{product_name}.{ext}`) for the MIDI association. Windows 10/11 ignore that for a type another
+  app already owns, so this component adds what "Open with" and Settings > Default apps need:
+
+    HKLM\Software\Classes\.mid\OpenWithProgids    "Smart Beat.mid"  = ""
+    HKLM\Software\Classes\.midi\OpenWithProgids   "Smart Beat.midi" = ""
+    HKLM\Software\Smart Beat\Capabilities         ApplicationName, ApplicationDescription
+    HKLM\Software\Smart Beat\Capabilities\FileAssociations   ".mid" / ".midi" = the ProgIds
+    HKLM\Software\RegisteredApplications          "Smart Beat" = "Software\Smart Beat\Capabilities"
+
+  The MSI is per-machine, so everything is in HKLM (the app's Make default opens
+  ms-settings:defaultapps?registeredAppMachine=Smart%20Beat). Windows Installer removes these
+  values on uninstall. Nothing here writes UserChoice or touches another app's values.
+
+  Tauri compiles this file with candle on its own, so main.wxs's Win64 define is not visible here:
+  the same define is repeated below.
+-->
+<?if $(sys.BUILDARCH)="x86"?>
+    <?define Win64 = "no" ?>
+<?elseif $(sys.BUILDARCH)="x64"?>
+    <?define Win64 = "yes" ?>
+<?elseif $(sys.BUILDARCH)="arm64"?>
+    <?define Win64 = "yes" ?>
+<?else?>
+    <?error Unsupported value of sys.BUILDARCH=$(sys.BUILDARCH)?>
+<?endif?>
+
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+    <Fragment>
+        <DirectoryRef Id="INSTALLDIR">
+            <Component Id="SmartBeatMidiOpenWith" Guid="EAC9C84F-A172-4DAE-9DE7-4A50F84B3298" Win64="$(var.Win64)">
+                <RegistryKey Root="HKLM" Key="Software\Smart Beat\Capabilities">
+                    <RegistryValue Name="ApplicationName" Type="string" Value="Smart Beat" KeyPath="yes" />
+                    <RegistryValue Name="ApplicationDescription" Type="string" Value="Tablature editor: opens Guitar Pro, MIDI, MusicXML and MuseScore files." />
+                    <RegistryKey Key="FileAssociations">
+                        <RegistryValue Name=".mid" Type="string" Value="Smart Beat.mid" />
+                        <RegistryValue Name=".midi" Type="string" Value="Smart Beat.midi" />
+                    </RegistryKey>
+                </RegistryKey>
+                <RegistryValue Root="HKLM" Key="Software\RegisteredApplications" Name="Smart Beat" Type="string" Value="Software\Smart Beat\Capabilities" />
+                <RegistryValue Root="HKLM" Key="Software\Classes\.mid\OpenWithProgids" Name="Smart Beat.mid" Type="string" Value="" />
+                <RegistryValue Root="HKLM" Key="Software\Classes\.midi\OpenWithProgids" Name="Smart Beat.midi" Type="string" Value="" />
+            </Component>
+        </DirectoryRef>
+    </Fragment>
+</Wix>

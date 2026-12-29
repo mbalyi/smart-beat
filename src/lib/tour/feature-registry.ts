@@ -129,6 +129,13 @@ export const FEATURE_REGISTRY: readonly FeatureEntry[] = [
     since: "1.4.0",
   },
   {
+    id: "midi-default-app",
+    title: "MIDI files open in Smart Beat",
+    summary:
+      "Double-click a .mid or .midi file and it opens in Smart Beat, the same as your Guitar Pro files, once Smart Beat is the app for MIDI files. Smart Beat asks once; you can also turn it on in Help › Settings › Open MIDI files with Smart Beat (on Windows it opens Default apps, where you pick Smart Beat).",
+    since: "1.4.0",
+  },
+  {
     id: "hybrid-lanes",
     title: "Audio tracks play with the SoundFonts",
     summary:
