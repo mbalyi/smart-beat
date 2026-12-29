@@ -12,6 +12,7 @@ import {
   useReducer,
   useRef,
   useState,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 import { CircleIcon, XIcon } from "lucide-react";
@@ -97,6 +98,7 @@ import {
   PracticeTogetherDialog,
   type TogetherMode,
 } from "@/components/practice-together/practice-together-dialog";
+import { GroupTransportControls } from "@/components/practice-together/group-transport";
 import { TogetherButton } from "@/components/practice-together/sync-quality";
 import { PracticeControls, SpeedTrainerDialog } from "@/components/score/practice-controls";
 import { FileMenu, ToolsMenu } from "@/components/score/song-menu";
@@ -126,6 +128,13 @@ import type { SavedAs, ScoreDocument } from "@/hooks/use-score-document";
 import { useRestoreEditFocus } from "@/hooks/use-restore-edit-focus";
 import { useScoreEditor } from "@/hooks/use-score-editor";
 import { locate, type RemotePlayer } from "@/lib/practice-together/shared-editing";
+import {
+  followScroll,
+  followStep,
+  followedPlayer,
+  keyEndsFollow,
+} from "@/lib/practice-together/follow";
+import { FollowChip, PlayerBadges } from "@/components/practice-together/player-badges";
 import type { EditSync } from "@/lib/score/ops/collab";
 import { useSoundLibrary } from "@/hooks/use-sound-library";
 import { usePianoModel } from "@/hooks/use-piano-model";
@@ -144,7 +153,12 @@ import {
   type LaneToTabHost as LaneToTabOpener,
 } from "@/components/audio-lanes/lane-to-tab-context";
 import { usePracticeTogether } from "@/hooks/use-practice-together";
-import { opened as countTogetherOpened, type OpenedFrom } from "@/lib/practice-together/analytics";
+import {
+  cowriteOpened,
+  opened as countTogetherOpened,
+  type OpenedFrom,
+} from "@/lib/practice-together/analytics";
+import type { TogetherKind } from "@/lib/practice-together/protocol";
 import { useSessionEngine } from "@/hooks/use-session-engine";
 import type { ReceivedScore } from "@/hooks/use-tab-sharing";
 import { useSpaceToPlay } from "@/hooks/use-space-to-play";
@@ -551,6 +565,7 @@ export function ScoreWorkspace({
   droppedAudio = null,
   fileDrag = null,
   togetherIntent = null,
+  togetherIntentKind = "practice",
   onTogetherIntentHandled,
   onOpenSettings,
   onSetUpCloud,
@@ -591,6 +606,8 @@ export function ScoreWorkspace({
    * tab to join with): the dialog opens when the tab is shown.
    */
   togetherIntent?: TogetherMode | null;
+  /** What the session of `togetherIntent` is for: Practice together or Edit together (#281). */
+  togetherIntentKind?: TogetherKind;
   /** The intent was taken up. */
   onTogetherIntentHandled?: () => void;
   /** Opens the app's Settings (the tuner's audio input); focus comes back to `from`. */
@@ -935,6 +952,8 @@ export function ScoreWorkspace({
     sync: null,
     players: [],
   });
+  /** The player whose cursor the view follows (#277), as the effects and events see it. */
+  const followRef = useRef<string | null>(null);
 
   /** Where the edit cursor's note (or empty spot) and the selection are drawn now. */
   const updateOverlay = useEffectEvent(() => {
@@ -995,6 +1014,8 @@ export function ScoreWorkspace({
     setOverlay({
       notes,
       remote,
+      // Following another player: the view is theirs, our own cursor is not scrolled to (#277).
+      follow: followRef.current !== null,
       // Each beat's rectangle spans all its staves; the beats of a row then merge into one.
       selection: rowRects(
         editor
@@ -1131,6 +1152,7 @@ export function ScoreWorkspace({
         onBeatDrag: (beat) => onBeatDrag(beat),
         onRendered: () => {
           updateOverlay();
+          applyFollow();
           refreshProblemRects();
           const next = afterRender.current;
           afterRender.current = null;
@@ -1855,14 +1877,24 @@ export function ScoreWorkspace({
   const [togetherOpen, setTogetherOpen] = useState(false);
   /** What the dialog's first choice starts on (join when it was opened from the start screen). */
   const [togetherMode, setTogetherMode] = useState<TogetherMode>("host");
-  const openTogether = (mode: TogetherMode = "host", from?: OpenedFrom) => {
-    if (from) countTogetherOpened(from);
+  /** Practice together, or Edit together (#281): what a session started from the dialog is for. */
+  const [togetherKind, setTogetherKind] = useState<TogetherKind>("practice");
+  const openTogether = (
+    mode: TogetherMode = "host",
+    from?: OpenedFrom,
+    kind: TogetherKind = "practice",
+  ) => {
+    if (from) {
+      if (kind === "cowrite") cowriteOpened(from);
+      else countTogetherOpened(from);
+    }
     setTogetherMode(mode);
+    setTogetherKind(kind);
     setTogetherOpen(true);
   };
   const takeUpTogether = useEffectEvent(() => {
     if (togetherIntent === null) return;
-    openTogether(togetherIntent);
+    openTogether(togetherIntent, undefined, togetherIntentKind);
     onTogetherIntentHandled?.();
   });
   useEffect(() => {
@@ -1892,7 +1924,13 @@ export function ScoreWorkspace({
         "record-to-tab",
         "First time recording to tab? A short tour explains it.",
       );
-    if (togetherOpen) {
+    if (togetherOpen && togetherKind === "cowrite") {
+      showTip(
+        "edit-together",
+        null,
+        "Edit together: everyone can edit, the toolbar's Play plays only on your computer, and Play together starts all of you at once.",
+      );
+    } else if (togetherOpen) {
       showTip(
         "practice-together",
         null,
@@ -1907,6 +1945,7 @@ export function ScoreWorkspace({
     pedalboard.open,
     recording.dialogOpen,
     togetherOpen,
+    togetherKind,
   ]);
   const [recordDrop, setRecordDrop] = useState<DroppedTake | null>(null);
 
@@ -1947,10 +1986,116 @@ export function ScoreWorkspace({
     remoteRef.current = { sync: remoteSync, players: remotePlayers };
     updateOverlay();
   }, [remoteVersion, remoteSync, remotePlayers]);
+
+  // Following another player (#277): the view goes to their track and beat, and keeps going there
+  // as they move. Only the view moves (and the track shown): nothing is edited or sent for it. It
+  // ends when they leave or the session ends, and on this player's own scroll, click, key or edit.
+  const [followId, setFollowId] = useState<string | null>(null);
+  const followed = together.edit.live ? followedPlayer(remotePlayers, followId) : null;
+  if (followId !== null && !followed) setFollowId(null);
+  const following = followed ? followId : null;
+  followRef.current = following;
+  const follow = (id: string | null) => {
+    followRef.current = id;
+    setFollowId(id);
+  };
+
+  /** Shows the followed player's track and scrolls their beat into view. */
+  const applyFollow = useEffectEvent(() => {
+    const id = followRef.current;
+    if (!id) return;
+    const { sync, players } = remoteRef.current;
+    // With only the lanes on show, their track comes back into view (as choosing it would).
+    const hidden = tabsHiddenRef.current && layoutRef.current === "horizontal";
+    const shown = hidden ? null : (score.tracks[editor.cursor.track] ?? null);
+    const step = followStep(sync, score.tracks, shown, followedPlayer(players, id));
+    if (!step) return;
+    // Their track is drawn first; once it is, this runs again and scrolls (see onRendered).
+    if (step.track !== null) return changeTrack(step.track);
+    const viewport = viewportRef.current;
+    const surface = surfaceRef.current;
+    const rect = union(playerRef.current?.beatRects(step.beat) ?? []);
+    if (!viewport || !surface || !rect) return;
+    const box = surface.getBoundingClientRect();
+    const frame = viewport.getBoundingClientRect();
+    const next = followScroll(
+      {
+        x: box.left - frame.left - viewport.clientLeft + viewport.scrollLeft + rect.x,
+        y: box.top - frame.top - viewport.clientTop + viewport.scrollTop + rect.y,
+        w: rect.w,
+        h: rect.h,
+      },
+      {
+        left: viewport.scrollLeft,
+        top: viewport.scrollTop,
+        width: viewport.clientWidth,
+        height: viewport.clientHeight,
+      },
+    );
+    if (next) viewport.scrollTo({ ...next, behavior: "instant" });
+  });
+  useEffect(() => {
+    applyFollow();
+  }, [following, remoteVersion, remoteSync, remotePlayers]);
+
+  // What this player does that ends following: a scroll of their own (the wheel, a touch), a click
+  // in the score, a key that scrolls, moves the cursor or edits, Escape, or an edit of their own
+  // from anywhere (the menu, the palette). The view's own scrolling to the player does not.
+  useEffect(() => {
+    if (!following) return;
+    const viewport = viewportRef.current;
+    const stop = () => {
+      followRef.current = null;
+      setFollowId(null);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (keyEndsFollow(event)) stop();
+    };
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") stop();
+    };
+    const sync = remoteSync;
+    const ownEdits = sync?.ownEdits ?? 0;
+    // The editor tells of an edit before it is counted as this player's own: look right after.
+    const stopEditing = editor.subscribe((change) => {
+      if (change !== "model" || !sync) return;
+      queueMicrotask(() => {
+        if (sync.ownEdits !== ownEdits) stop();
+      });
+    });
+    viewport?.addEventListener("wheel", stop, { passive: true });
+    viewport?.addEventListener("touchmove", stop, { passive: true });
+    viewport?.addEventListener("pointerdown", stop);
+    viewport?.addEventListener("keydown", onKey);
+    // Early, so a tooltip or the editor that also takes Escape cannot keep it from here.
+    window.addEventListener("keydown", onEscape, true);
+    return () => {
+      stopEditing();
+      viewport?.removeEventListener("wheel", stop);
+      viewport?.removeEventListener("touchmove", stop);
+      viewport?.removeEventListener("pointerdown", stop);
+      viewport?.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onEscape, true);
+    };
+  }, [following, editor, remoteSync]);
+
+  // The other players' badges in the toolbar, while the tab is edited together (#277).
+  const badgesShown = together.edit.live && remotePlayers.length > 0;
+  useEffect(() => {
+    // After the session dialog, so the hint is not lost behind it.
+    if (active && badgesShown && !togetherOpen) {
+      showTip(
+        "player-badges",
+        null,
+        "Each badge in the toolbar is another player: click one to follow them, and the view goes where they are. Click it again or press Escape to stop.",
+      );
+    }
+  }, [active, badgesShown, togetherOpen]);
   useEffect(() => {
     practiceLocked.current = (action) => {
-      // A guest edits the tab along with the host, but the host sets how it is played.
-      if (!together.isGuest) return false;
+      // A guest edits the tab along with the host, but the host sets how it is played (in Edit
+      // together everyone keeps their own, #281).
+      if (!together.settingsLocked) return false;
       if (!GUEST_LOCKED_ACTIONS.has(action.type)) return false;
       toast.info("The host sets the speed, loop, metronome and count-in.", {
         description: "They follow the host while you are in the session.",
@@ -1958,7 +2103,94 @@ export function ScoreWorkspace({
       });
       return true;
     };
-  }, [together.isGuest]);
+  }, [together.settingsLocked]);
+  // A guest that may not edit is told so, the same way wherever the edit was refused (#271).
+  const readOnlyLive = together.edit.live;
+  // A guest may ask the host for edit access from that toast, when the host's app takes requests (#274).
+  const canAsk = together.edit.canAsk;
+  const asking = together.edit.asking;
+  const askForEdit = together.edit.ask;
+  const showReadOnlyToast = useCallback(() => {
+    if (asking) {
+      toast.info("You can view this tab.", {
+        description: "You asked the host for edit access. Wait for their answer.",
+        id: "together-readonly",
+      });
+      return;
+    }
+    toast.info(
+      readOnlyLive ? "You can view this tab." : "You follow the host's tab, so it is read-only.",
+      {
+        description: readOnlyLive
+          ? "The host decides who can edit it."
+          : "Leave the Practice together session to edit your own copy.",
+        id: "together-readonly",
+        ...(canAsk && {
+          action: {
+            label: "Request edit access",
+            onClick: (event: MouseEvent<HTMLButtonElement>) => {
+              // The toast stays and says the request went out.
+              event.preventDefault();
+              askForEdit();
+              toast.info("Request sent", {
+                description:
+                  "The host decides whether you can edit. You will see their answer here.",
+                id: "together-readonly",
+                action: undefined,
+              });
+            },
+          },
+        }),
+      },
+    );
+  }, [readOnlyLive, canAsk, asking, askForEdit]);
+  // The host's answer to this guest's request.
+  const lastAnswer = together.edit.lastAnswer;
+  useEffect(() => {
+    if (!lastAnswer) return;
+    if (lastAnswer.ok) {
+      toast.success("You can edit now", {
+        description: "The host let you edit the tab.",
+        id: "together-readonly",
+      });
+    } else {
+      toast.info("The host said no. You can ask again in a minute.", { id: "together-readonly" });
+    }
+  }, [lastAnswer]);
+  // The host is asked for edit access, also with the Practice together dialog closed (#274).
+  const editRequests = together.edit.requests;
+  const answerRequest = together.edit.answerRequest;
+  // A toast outlives a move to another tab: its buttons answer through the editing there is now.
+  const answerRef = useRef(answerRequest);
+  const shownRequests = useRef(new Set<string>());
+  useEffect(() => {
+    answerRef.current = answerRequest;
+    const ids = new Set(editRequests.map((request) => request.id));
+    for (const request of editRequests) {
+      if (shownRequests.current.has(request.id)) continue;
+      shownRequests.current.add(request.id);
+      toast.info(`${request.name} wants to edit`, {
+        description: "Let them edit the tab with you?",
+        id: `together-ask-${request.id}`,
+        duration: Infinity,
+        action: { label: "Allow", onClick: () => answerRef.current(request.id, true) },
+        cancel: { label: "Deny", onClick: () => answerRef.current(request.id, false) },
+      });
+    }
+    // Answered from anywhere, or dropped (the player left or may edit now): the toast goes.
+    for (const id of [...shownRequests.current]) {
+      if (ids.has(id)) continue;
+      shownRequests.current.delete(id);
+      toast.dismiss(`together-ask-${id}`);
+    }
+  }, [editRequests, answerRequest]);
+  useEffect(() => {
+    const shown = shownRequests.current;
+    return () => {
+      for (const id of shown) toast.dismiss(`together-ask-${id}`);
+      shown.clear();
+    };
+  }, []);
   // A guest that may not edit follows the host's tab, so it is not edited here (the host's edits come over).
   const [wasReadOnly, setWasReadOnly] = useState(false);
   if (!!together.readOnly !== wasReadOnly) {
@@ -1972,17 +2204,7 @@ export function ScoreWorkspace({
         return true;
       }
       if (!together.readOnly) return false;
-      toast.info(
-        together.edit.live
-          ? "The host turned editing off for guests."
-          : "You follow the host's tab, so it is read-only.",
-        {
-          description: together.edit.live
-            ? "You can edit again when the host turns it on."
-            : "Leave the Practice together session to edit your own copy.",
-          id: "together-readonly",
-        },
-      );
+      showReadOnlyToast();
       return true;
     };
     // Every change of the music goes through the editor: a guest's copy refuses all of them.
@@ -1993,13 +2215,15 @@ export function ScoreWorkspace({
       editor.blocked = null;
       editor.notice = null;
     };
-  }, [together.readOnly, together.edit.live, editor, blank]);
+  }, [together.readOnly, showReadOnlyToast, editor, blank]);
   // A session plays with the SoundFonts, and nobody moves the cursor with a click while its song
   // plays (the two computers would be at different places).
   useEffect(() => {
     hiddenSessionRef.current = () => {
       const state = together.state;
       if (!state || state.phase === "closed" || state.phase === "failed") return false;
+      // Edit together (#281): every player plays on their own, so a hidden tab stops here only.
+      if (together.mode === "cowrite") return false;
       // The host's tab switch pauses every player; a guest's tab is the host's to start and stop.
       if (state.role === "host" && playing) together.intercept({ kind: "playPause" });
       return true;
@@ -2016,7 +2240,10 @@ export function ScoreWorkspace({
   const setTogetherPlaying = together.setPlaying;
   useEffect(() => setTogetherPlaying?.(playing), [playing, setTogetherPlaying]);
   useSessionEngine(sessionOn, audioEngine, setAudioEngine);
-  useEffect(() => playerRef.current?.setSeekLock(sessionOn), [sessionOn, playerEpoch]);
+  // In Edit together a click moves the cursor during solo playback too; only a Play together that
+  // runs keeps everyone at the same place (#281).
+  const seekLocked = sessionOn && (together.mode !== "cowrite" || together.playback === "group");
+  useEffect(() => playerRef.current?.setSeekLock(seekLocked), [seekLocked, playerEpoch]);
   // The player is rebuilt when the session switches the engine to the SoundFonts: the one that
   // plays now gets its audio ready too, not only the one that was there at the click.
   useEffect(() => {
@@ -2084,12 +2311,7 @@ export function ScoreWorkspace({
       attach: laneLink.attach,
       blocked: () => {
         if (!together.readOnly) return false;
-        toast.info(
-          together.edit.live
-            ? "The host turned editing off for guests."
-            : "You follow the host's tab, so it is read-only.",
-          { id: "together-readonly" },
-        );
+        showReadOnlyToast();
         return true;
       },
       waiting: together.sources.state.waiting,
@@ -2099,7 +2321,7 @@ export function ScoreWorkspace({
           [],
         ),
     }),
-    [laneLink, together.readOnly, together.edit.live, together.sources],
+    [laneLink, together.readOnly, showReadOnlyToast, together.sources],
   );
   const lanes = useAudioLanes({
     mix,
@@ -2174,12 +2396,7 @@ export function ScoreWorkspace({
     onOpenScore: (opened, name) => onOpenScore?.(opened, name),
     blocked: () => {
       if (!together.readOnly) return false;
-      toast.info(
-        together.edit.live
-          ? "The host turned editing off for guests."
-          : "You follow the host's tab, so it is read-only.",
-        { id: "together-readonly" },
-      );
+      showReadOnlyToast();
       return true;
     },
   });
@@ -3517,6 +3734,9 @@ export function ScoreWorkspace({
       case "practice-together":
         openTogether("host", "menu");
         break;
+      case "edit-together":
+        openTogether("host", "menu", "cowrite");
+        break;
       case "toggle-metronome":
         dispatchPractice({ type: "metronome", value: !practice.metronome });
         break;
@@ -3767,6 +3987,7 @@ export function ScoreWorkspace({
           bar={bar}
           barCount={score.masterBars.length}
           onPlayPause={playPause}
+          playLocked={together.playback === "group" ? "Group playback is running" : undefined}
           onStop={() => {
             if (together.intercept({ kind: "stop" })) return;
             trackUsage("stop");
@@ -3780,11 +4001,34 @@ export function ScoreWorkspace({
             }
           }}
           together={
-            <TogetherButton
-              state={together.state}
-              onOpen={() => openTogether("host", "toolbar")}
-              files={filesProgress}
-            />
+            <>
+              <TogetherButton
+                state={together.state}
+                onOpen={() => openTogether("host", "toolbar", together.mode ?? "practice")}
+                files={filesProgress}
+              />
+              {!sessionOn && (
+                <TogetherButton
+                  state={null}
+                  mode="cowrite"
+                  onOpen={() => openTogether("host", "toolbar", "cowrite")}
+                />
+              )}
+              {together.group && (
+                <GroupTransportControls
+                  group={together.group}
+                  playback={together.playback ?? null}
+                  disabled={!ready || together.state?.phase !== "synchronized"}
+                  disabledReason={
+                    ready ? "Wait until the clocks are in sync" : "The song is not ready yet"
+                  }
+                />
+              )}
+              {badgesShown && (
+                <PlayerBadges players={remotePlayers} followingId={following} onFollow={follow} />
+              )}
+              {followed && <FollowChip name={followed.name} onStop={() => follow(null)} />}
+            </>
           }
           practice={
             <PracticeControls
@@ -4294,6 +4538,7 @@ export function ScoreWorkspace({
           onOpenChange={setTogetherOpen}
           together={together}
           initialMode={togetherMode}
+          kind={togetherKind}
         />
         {isTauri() && (
           <LaneToTabDialog

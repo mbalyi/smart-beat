@@ -22,6 +22,7 @@ import {
   type SourceMessage,
   type Message,
   type ScoreFingerprint,
+  type TogetherKind,
 } from "@/lib/practice-together/protocol";
 import {
   Session,
@@ -171,6 +172,52 @@ export interface RoomEditHooks {
   left(seat: string): void;
 }
 
+/**
+ * Who may edit the tab (#271). The host decides per player; a player who joins is view-only
+ * unless the host chose otherwise. The grants belong to the room, not to the editing of one tab:
+ * they survive a move to another tab and a dropped connection. "Allow everyone" lets every player
+ * edit while it is on; turned off, each player has their own setting again.
+ */
+export class EditGrants {
+  private readonly own = new Map<string, boolean>();
+  /** Every player may edit, whatever their own setting. */
+  allowAll = false;
+  /** What a player the host has not set yet may do. */
+  readonly byDefault: boolean;
+
+  constructor(byDefault = false) {
+    this.byDefault = byDefault;
+  }
+
+  /** The player's own setting, as the host chose it (or the default). */
+  granted(id: string): boolean {
+    return this.own.get(id) ?? this.byDefault;
+  }
+
+  /** Whether the player may edit now. */
+  canEdit(id: string): boolean {
+    return this.allowAll || this.granted(id);
+  }
+
+  set(id: string, on: boolean): void {
+    this.own.set(id, on);
+  }
+
+  /** Forgets the player's setting (kicked or banned): back to the default when it comes back. */
+  drop(id: string): void {
+    this.own.delete(id);
+    this.asking.delete(id);
+  }
+
+  /**
+   * Players who asked for edit access and wait for the host's answer (#274), in the order they
+   * asked. Kept here with the grants, so a request outlasts a move to another tab.
+   */
+  readonly asking = new Set<string>();
+  /** When the host last said no to a player (by the editing's clock): it may ask again later. */
+  readonly deniedAt = new Map<string, number>();
+}
+
 export interface HostRoomOptions {
   acceptor: GuestAcceptor;
   name: string;
@@ -185,6 +232,11 @@ export interface HostRoomOptions {
   seatHoldMs?: number;
   /** Players at most, the host included. */
   maxPlayers?: number;
+  /**
+   * What the session is for (#281; default Practice together). In Edit together every player
+   * may edit unless the host sets them to View, and an app that does not know it is turned away.
+   */
+  mode?: TogetherKind;
 }
 
 export class HostRoom {
@@ -220,6 +272,13 @@ export class HostRoom {
   private ended = false;
   private state: SessionState;
   private editHooks: RoomEditHooks | null = null;
+  /**
+   * Who may edit (kept here so it survives `rebind`, a new tab and a reconnect, #271). Players
+   * join view-only, in Edit together they join able to edit (#281).
+   */
+  readonly grants: EditGrants;
+  /** What the session is for (#281). */
+  readonly mode: TogetherKind;
   private sourceHooks: RoomSourceHooks | null = null;
 
   constructor(options: HostRoomOptions) {
@@ -232,6 +291,8 @@ export class HostRoom {
     this.sessionId = options.session ?? randomId();
     this.holdMs = options.seatHoldMs ?? SEAT_HOLD_MS;
     this.maxPlayers = options.maxPlayers ?? MAX_PLAYERS;
+    this.mode = options.mode ?? "practice";
+    this.grants = new EditGrants(this.mode === "cowrite");
     this.state = this.build();
     this.stops.push(
       this.acceptor.onGuest((link, info) => this.arrived(link, info)),
@@ -333,6 +394,11 @@ export class HostRoom {
     this.seats.get(seat)?.session.sendSource(msg);
   }
 
+  /** Whether one guest's app has a capability (false for a guest that is not there). */
+  seatHas(seat: string, cap: string): boolean {
+    return this.seats.get(seat)?.session.peerHas(cap) ?? false;
+  }
+
   /** Says something about editing to one guest. */
   sendEdit(seat: string, body: EditBody): void {
     this.seats.get(seat)?.session.sendEdit(body);
@@ -368,6 +434,10 @@ export class HostRoom {
 
   /** The host removes a guest. It is told, and it may come back with the code. */
   kick(id: string) {
+    // A kicked player who comes back is view-only again, in Edit together too (where players
+    // join able to edit, so forgetting their setting would let them edit at once).
+    this.grants.set(id, false);
+    this.grants.asking.delete(id);
     this.seats.get(id)?.session.dismiss("kicked");
   }
 
@@ -378,6 +448,7 @@ export class HostRoom {
   ban(id: string) {
     const seat = this.seats.get(id);
     if (!seat) return;
+    this.grants.drop(id);
     this.banned.add(id);
     if (seat.address) this.bannedAddresses.add(seat.address);
     seat.block = { guest: id, ...(seat.address && { address: seat.address }) };
@@ -536,6 +607,7 @@ export class HostRoom {
       now: this.now,
       session: this.sessionId,
       reconnectMs: this.holdMs,
+      mode: this.mode,
       hooks: this.seatHooks(() => seat),
     });
     const seat: Seat = {
@@ -746,6 +818,7 @@ export class HostRoom {
       transfer: states.find((s) => s.transfer)?.transfer ?? null,
       peers: seats.map((seat) => this.info(seat)),
       listening: this.listening,
+      mode: this.mode,
     };
   }
 

@@ -4,10 +4,13 @@ import { PracticeTogetherLauncher } from "@/components/practice-together/practic
 import { expectNoA11yViolations } from "@/test/axe";
 import { renderWithProviders } from "@/test/render";
 
-function renderLauncher(recent: string[] = ["/Songs/riff.gp5", "/Band/Intro.gp"]) {
+function renderLauncher(
+  recent: string[] = ["/Songs/riff.gp5", "/Band/Intro.gp"],
+  mode?: "practice" | "cowrite",
+) {
   const handlers = { onOpenChange: vi.fn(), onStart: vi.fn(), onJoin: vi.fn() };
   const utils = renderWithProviders(
-    <PracticeTogetherLauncher open recent={recent} {...handlers} />,
+    <PracticeTogetherLauncher open recent={recent} mode={mode} {...handlers} />,
   );
   return { ...utils, ...handlers };
 }
@@ -69,5 +72,27 @@ describe("PracticeTogetherLauncher", () => {
   it("has no accessibility violations", async () => {
     renderLauncher();
     await expectNoA11yViolations(screen.getByRole("dialog"));
+  });
+
+  describe("Edit together (#281)", () => {
+    it("is the same flow with its own title, words and artwork", async () => {
+      const { user, onStart } = renderLauncher(undefined, "cowrite");
+      const dialog = screen.getByRole("dialog", { name: "Edit together" });
+      expect(dialog).toHaveAttribute("data-mode", "cowrite");
+      expect(within(dialog).getByText(/Pick the tab you want to write together/)).toBeVisible();
+      expect(dialog.querySelector('[data-hero="edit-together"]')).not.toBeNull();
+      expect(within(dialog).getAllByRole("listitem").at(-1)).toHaveTextContent("Edit together");
+      await user.click(screen.getByRole("button", { name: "Pick a tab" }));
+      expect(
+        screen.getByRole("heading", { name: "Which tab do you want to write?" }),
+      ).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "New blank tab" }));
+      expect(onStart).toHaveBeenLastCalledWith({ kind: "blank" });
+    });
+
+    it("has no accessibility violations", async () => {
+      renderLauncher(undefined, "cowrite");
+      await expectNoA11yViolations(screen.getByRole("dialog"));
+    });
   });
 });

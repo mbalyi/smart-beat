@@ -137,6 +137,24 @@ describe("track", () => {
     ]);
   });
 
+  it("counts Edit together only with the fixed words (#281)", () => {
+    const calls = mockTauri();
+    track("edit_together_open", "menu");
+    track("edit_together_host", "internet");
+    track("edit_together_join", "lan");
+    track("edit_together_play");
+    track("edit_together_host", "ABCD-EFGH");
+    track("edit_together_play", "Johnny");
+    expect(tracked(calls)).toEqual([
+      { event: "edit_together_open", format: "menu" },
+      { event: "edit_together_host", format: "internet" },
+      { event: "edit_together_join", format: "lan" },
+      { event: "edit_together_play", format: null },
+      { event: "edit_together_host", format: null },
+      { event: "edit_together_play", format: null },
+    ]);
+  });
+
   it("counts the AI engine with the install size and the state of the rights confirmation (#150)", () => {
     const calls = mockTauri();
     track("ai_install", "Medium");

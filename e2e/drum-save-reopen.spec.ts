@@ -167,7 +167,7 @@ async function enterDrums(app: Page) {
 async function editDrumSong(app: Page) {
   await openSong(app, DRUM_LINES);
   await showDrumTab(app);
-  await app.getByRole("button", { name: "Edit" }).click();
+  await app.getByRole("button", { name: "Edit", exact: true }).click();
   await expect(app.getByRole("toolbar", { name: "Edit" })).toBeVisible();
   await waitForAnimations(app);
   await scoreRegion(app).focus();
@@ -282,7 +282,7 @@ test.describe("drum notes after save and reopen (#229)", () => {
   test("File › Save of an edited Smart Beat (.gp) drum track keeps every drum", async ({ app }) => {
     await openSong(app);
     await showDrumTab(app, "Drums");
-    await app.getByRole("button", { name: "Edit" }).click();
+    await app.getByRole("button", { name: "Edit", exact: true }).click();
     await expect(app.getByRole("toolbar", { name: "Edit" })).toBeVisible();
     await waitForAnimations(app);
     await scoreRegion(app).focus();

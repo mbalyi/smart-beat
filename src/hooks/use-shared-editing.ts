@@ -6,6 +6,7 @@ import type { Session } from "@/lib/practice-together/session";
 import {
   GuestEditing,
   HostEditing,
+  type AskAnswer,
   type EditInbox,
   type HostLink,
   type RemotePlayer,
@@ -15,9 +16,11 @@ import type { EditSync } from "@/lib/score/ops/collab";
 
 /** Editing the tab together in a Practice together session (#216), as the workspace sees it. */
 export interface SharedEditing {
-  /** The host's switch: whether guests may edit (always true for a guest, who does not decide). */
-  guestsCanEdit: boolean;
-  setGuestsCanEdit(on: boolean): void;
+  /** The host's "Allow everyone" switch: every player may edit, whatever their own setting. */
+  allowEveryone: boolean;
+  setAllowEveryone(on: boolean): void;
+  /** The host lets one player edit, or makes them view-only (#271). */
+  setSeatCanEdit(id: string, on: boolean): void;
   /** A guest that has the host's tab up to date and may edit it. */
   editable: boolean;
   /** Both sides run shared editing for this tab (the host's app is new enough). */
@@ -26,8 +29,23 @@ export interface SharedEditing {
   players: readonly RemotePlayer[];
   /** The ids of this tab's parts (to find where a cursor is). Null without shared editing. */
   sync: EditSync | null;
-  /** The host: each guest, whether it is up to date and whether it may edit. */
-  guests: { id: string; name: string; live: boolean; canEdit: boolean }[];
+  /**
+   * The host: each guest, whether it is up to date, whether it may edit now (`canEdit`) and its
+   * own setting (`granted`, what applies when "Allow everyone" is off).
+   */
+  guests: { id: string; name: string; live: boolean; canEdit: boolean; granted: boolean }[];
+  /** The host: the players who asked for edit access and wait for an answer (#274). */
+  requests: { id: string; name: string }[];
+  /** The host answers a request for edit access: Allow lets the player edit, Deny says no. */
+  answerRequest(id: string, ok: boolean): void;
+  /** A guest: the host's app takes requests and this guest may ask now (not waiting, not after a no). */
+  canAsk: boolean;
+  /** A guest: asked for edit access and waits for the host's answer. */
+  asking: boolean;
+  /** A guest asks the host for edit access. */
+  ask(): void;
+  /** A guest: the host's last answer, numbered so each one is told once (null: none yet). */
+  lastAnswer: (AskAnswer & { n: number }) | null;
   /** Changes whenever the players or rights changed (to redraw cursors). */
   version: number;
   /** A guest: the host's audio lane changes were refused too often, so the lanes are not shared with it. */
@@ -45,13 +63,20 @@ export interface SharedEditing {
 const NO_LANES: SharedEditing["lanes"] = { active: false, send: () => false, attach: () => {} };
 
 export const NO_SHARED_EDITING: SharedEditing = {
-  guestsCanEdit: true,
-  setGuestsCanEdit: () => {},
+  allowEveryone: false,
+  setAllowEveryone: () => {},
+  setSeatCanEdit: () => {},
   editable: false,
   live: false,
   players: [],
   sync: null,
   guests: [],
+  requests: [],
+  answerRequest: () => {},
+  canAsk: false,
+  asking: false,
+  ask: () => {},
+  lastAnswer: null,
   version: 0,
   lanesOff: false,
   lanes: NO_LANES,
@@ -99,6 +124,8 @@ export function useSharedEditing({
   const [version, setVersion] = useState(0);
   const [host, setHost] = useState<HostEditing | null>(null);
   const [guest, setGuest] = useState<GuestEditing | null>(null);
+  const [lastAnswer, setLastAnswer] = useState<SharedEditing["lastAnswer"]>(null);
+  const answers = useRef(0);
   const keyRef = useRef(currentKey);
   useEffect(() => {
     keyRef.current = currentKey;
@@ -130,6 +157,8 @@ export function useSharedEditing({
         send: (seat, body) => room.sendEdit(seat, body),
         setLive: (seat, on) => room.setEditLive(seat, on),
         shareTab: (seat) => void room.shareTabTo(seat),
+        grants: room.grants,
+        has: (seat, cap) => room.seatHas(seat, cap),
       };
       const editing = new HostEditing(editor, link, {
         name: hostName,
@@ -173,6 +202,11 @@ export function useSharedEditing({
           changed: bump,
           lanes: () => bridgeRef.current,
           hostLanes: () => guestSession.peerLanes,
+          hostAsks: () => guestSession.peerHas("ask-edit"),
+          answered: (answer) => {
+            answers.current += 1;
+            setLastAnswer({ ...answer, n: answers.current });
+          },
         },
       );
       roleOfLanes.current = "guest";
@@ -196,6 +230,7 @@ export function useSharedEditing({
       roleOfLanes.current = null;
       editing?.end();
       setGuest(null);
+      setLastAnswer(null);
     };
     // The coordinator belongs to this editor and this session: not to the rest of the render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -204,13 +239,20 @@ export function useSharedEditing({
   return useMemo(() => {
     if (host) {
       return {
-        guestsCanEdit: host.guestsCanEdit,
-        setGuestsCanEdit: (on: boolean) => host.setGuestsCanEdit(on),
+        allowEveryone: host.allowEveryone,
+        setAllowEveryone: (on: boolean) => host.setAllowEveryone(on),
+        setSeatCanEdit: (id: string, on: boolean) => host.setSeatCanEdit(id, on),
         editable: false,
         live: true,
         players: host.players,
         sync: host.sync,
         guests: host.editors(),
+        requests: host.requests(),
+        answerRequest: (id: string, ok: boolean) => host.answer(id, ok),
+        canAsk: false,
+        asking: false,
+        ask: () => {},
+        lastAnswer: null,
         version,
         lanesOff: false,
         lanes: { active: true, send: (ops: AudioOp[]) => host.sendLanes(ops), attach },
@@ -223,6 +265,10 @@ export function useSharedEditing({
         live: guest.live,
         players: guest.players,
         sync: guest.sync,
+        canAsk: guest.canAsk,
+        asking: guest.asking,
+        ask: () => void guest.ask(),
+        lastAnswer,
         version,
         lanesOff: guest.lanesOff,
         lanes: { active: guest.editable, send: (ops: AudioOp[]) => guest.sendLanes(ops), attach },
@@ -230,5 +276,5 @@ export function useSharedEditing({
     }
     return { ...NO_SHARED_EDITING, lanes: { ...NO_LANES, attach } };
     // `version` stands for what changed inside the coordinators.
-  }, [host, guest, version, attach]);
+  }, [host, guest, version, attach, lastAnswer]);
 }

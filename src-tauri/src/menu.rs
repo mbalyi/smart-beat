@@ -99,6 +99,8 @@ pub enum MenuAction {
     ToggleLoop,
     SpeedTrainer,
     PracticeTogether,
+    /// Edit together (#281): a co-writing session, solo and group playback.
+    EditTogether,
     ToggleMetronome,
     ToggleCountIn,
     Shortcuts,
@@ -118,7 +120,7 @@ pub enum MenuAction {
 }
 
 impl MenuAction {
-    pub const ALL: [Self; 84] = [
+    pub const ALL: [Self; 85] = [
         Self::NewSong,
         Self::Open,
         Self::OpenCloud,
@@ -187,6 +189,7 @@ impl MenuAction {
         Self::ToggleLoop,
         Self::SpeedTrainer,
         Self::PracticeTogether,
+        Self::EditTogether,
         Self::ToggleMetronome,
         Self::ToggleCountIn,
         Self::Shortcuts,
@@ -276,6 +279,7 @@ impl MenuAction {
             Self::ToggleLoop => "playback.toggle-loop",
             Self::SpeedTrainer => "playback.speed-trainer",
             Self::PracticeTogether => "playback.practice-together",
+            Self::EditTogether => "playback.edit-together",
             Self::ToggleMetronome => "playback.toggle-metronome",
             Self::ToggleCountIn => "playback.toggle-count-in",
             Self::Shortcuts => "help.shortcuts",
@@ -365,6 +369,7 @@ impl MenuAction {
             Self::ToggleLoop
             | Self::SpeedTrainer
             | Self::PracticeTogether
+            | Self::EditTogether
             | Self::ToggleMetronome
             | Self::ToggleCountIn => "Playback",
             Self::Shortcuts
@@ -455,6 +460,7 @@ impl MenuAction {
             Self::ToggleLoop => "Loop",
             Self::SpeedTrainer => "Speed Trainer",
             Self::PracticeTogether => "Practice Together",
+            Self::EditTogether => "Edit Together",
             Self::ToggleMetronome => "Metronome",
             Self::ToggleCountIn => "Count-In",
             Self::Shortcuts => "Keyboard Shortcuts",
@@ -534,6 +540,7 @@ impl MenuAction {
             | Self::ScaleTool
             | Self::SpeedTrainer
             | Self::PracticeTogether
+            | Self::EditTogether
             | Self::ToggleCountIn
             | Self::Licenses
             | Self::CheckForUpdates
@@ -671,6 +678,7 @@ impl MenuAction {
                 | Self::ToggleLoop
                 | Self::SpeedTrainer
                 | Self::PracticeTogether
+                | Self::EditTogether
                 | Self::ToggleMetronome
                 | Self::ToggleCountIn
         ) || self.needs_edit_mode()
@@ -1069,6 +1077,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .item(&check_item(app, ToggleLoop)?)
         .item(&item(app, SpeedTrainer)?)
         .item(&item(app, PracticeTogether)?)
+        .item(&item(app, EditTogether)?)
         .separator()
         .item(&check_item(app, ToggleMetronome)?)
         .item(&check_item(app, ToggleCountIn)?)
@@ -1578,6 +1587,30 @@ mod tests {
         assert!(!action.needs_song());
         assert_eq!(action.accelerator_for("macos"), None);
         assert_eq!(action.accelerator_for("windows"), None);
+    }
+
+    #[test]
+    fn edit_together_is_a_playback_item_after_practice_together() {
+        let action = MenuAction::EditTogether;
+        assert_eq!(action.id(), "playback.edit-together");
+        assert_eq!(action.menu(), "Playback");
+        assert_eq!(action.label(), "Edit Together");
+        assert_eq!(serde_json::to_string(&action).unwrap(), "\"edit-together\"");
+        // The UI opens the dialog of the open song, like Practice Together; no shortcut.
+        assert!(!action.is_native());
+        assert!(action.needs_song());
+        assert_eq!(
+            action.needs_song(),
+            MenuAction::PracticeTogether.needs_song()
+        );
+        assert_eq!(action.accelerator_for("macos"), None);
+        assert_eq!(action.accelerator_for("windows"), None);
+        let all = MenuAction::ALL;
+        let practice = all
+            .iter()
+            .position(|a| *a == MenuAction::PracticeTogether)
+            .unwrap();
+        assert_eq!(all.get(practice + 1), Some(&MenuAction::EditTogether));
     }
 
     #[test]

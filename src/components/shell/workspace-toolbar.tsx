@@ -78,6 +78,7 @@ export function WorkspaceToolbar({
   bar,
   barCount,
   onPlayPause,
+  playLocked,
   onStop,
   onSeekBar,
   onTempo,
@@ -133,6 +134,8 @@ export function WorkspaceToolbar({
   bar: number;
   barCount: number;
   onPlayPause: () => void;
+  /** Why Play and Pause cannot be used now (Edit together's group playback runs, #281). */
+  playLocked?: string;
   onStop: () => void;
   onSeekBar: (barIndex: number) => void;
   /** Opens the tempo dialog. */
@@ -171,36 +174,43 @@ export function WorkspaceToolbar({
           <span className="max-2xl:sr-only">Open</span>
         </Button>
         {actions}
-        <div className="flex gap-1" role="group" aria-label="History" data-tour="history">
-          <Button
-            variant="outline"
-            size="icon-sm"
-            onClick={onUndo}
-            disabled={!undoLabel}
-            aria-label={undoLabel ? `Undo ${undoLabel}` : "Undo"}
-            title={undoLabel ? `Undo ${undoLabel}` : "Nothing to undo"}
-          >
-            <Undo2Icon />
-          </Button>
-          <Button
-            variant="outline"
-            size="icon-sm"
-            onClick={onRedo}
-            disabled={!redoLabel}
-            aria-label={redoLabel ? `Redo ${redoLabel}` : "Redo"}
-            title={redoLabel ? `Redo ${redoLabel}` : "Nothing to redo"}
-          >
-            <Redo2Icon />
-          </Button>
+        <div className="relative flex items-center gap-1 2xl:gap-1.5">
+          <div className="flex gap-1" role="group" aria-label="History" data-tour="history">
+            <Button
+              variant="outline"
+              size="icon-sm"
+              onClick={onUndo}
+              disabled={!undoLabel}
+              aria-label={undoLabel ? `Undo ${undoLabel}` : "Undo"}
+              title={undoLabel ? `Undo ${undoLabel}` : "Nothing to undo"}
+            >
+              <Undo2Icon />
+            </Button>
+            <Button
+              variant="outline"
+              size="icon-sm"
+              onClick={onRedo}
+              disabled={!redoLabel}
+              aria-label={redoLabel ? `Redo ${redoLabel}` : "Redo"}
+              title={redoLabel ? `Redo ${redoLabel}` : "Nothing to redo"}
+            >
+              <Redo2Icon />
+            </Button>
+          </div>
+          {edited && (
+            <Badge
+              variant="secondary"
+              data-testid="edited-badge"
+              className="shrink-0 max-2xl:pointer-events-none max-2xl:absolute max-2xl:-top-1.5 max-2xl:-right-1.5 max-2xl:z-10 max-2xl:size-3.5 max-2xl:px-0 max-2xl:ring-2 max-2xl:ring-card"
+            >
+              {/* Narrower than 2xl a dot on the corner of Undo and Redo says it (the tab's own dot
+                says the same). It takes no room in the row: the first edit makes it appear, and
+                that must not wrap the toolbar onto a second row and push the score down. */}
+              <span className="max-2xl:sr-only">Edited</span>
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-current 2xl:hidden" />
+            </Badge>
+          )}
         </div>
-        {edited && (
-          <Badge variant="secondary" className="shrink-0 max-2xl:px-1.5">
-            {/* Narrower than 2xl a dot says it: the tab's own dot says the same, and the toolbar
-                must not wrap onto a second row when the first edit makes this appear. */}
-            <span className="max-2xl:sr-only">Edited</span>
-            <span aria-hidden="true" className="size-1.5 rounded-full bg-current 2xl:hidden" />
-          </Badge>
-        )}
         {record}
         {together}
       </div>
@@ -223,6 +233,7 @@ export function WorkspaceToolbar({
           onFirst={() => onSeekBar(0)}
           onPrevious={() => onSeekBar(Math.max(0, bar - 1))}
           onPlayPause={onPlayPause}
+          playLocked={playLocked}
           onStop={onStop}
           onNext={() => onSeekBar(Math.min(barCount - 1, bar + 1))}
           onLast={() => onSeekBar(barCount - 1)}

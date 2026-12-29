@@ -2,6 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   SessionAnalytics,
+  cowriteHosted,
+  cowriteJoined,
+  cowriteOpened,
+  groupPlayed,
   hosted,
   joined,
   lengthRange,
@@ -57,6 +61,25 @@ describe("counting a Practice together session", () => {
       ["practice_together_preset", "safe"],
       ["practice_together_play", undefined],
     ]);
+  });
+
+  it("counts Edit together on its own: the dialog, hosting, joining and a group play (#281)", () => {
+    cowriteOpened("toolbar");
+    cowriteHosted("internet");
+    cowriteJoined("lan");
+    groupPlayed();
+    expect(calls()).toEqual([
+      ["edit_together_open", "toolbar"],
+      ["edit_together_host", "internet"],
+      ["edit_together_join", "lan"],
+      ["edit_together_play", undefined],
+    ]);
+  });
+
+  it("does not count an Edit together refusal as a fault", () => {
+    const stats = new SessionAnalytics();
+    stats.observe(state("failed", { kind: "cowrite" }));
+    expect(calls().filter(([event]) => event === "practice_together_problem")).toEqual([]);
   });
 
   it("counts the first synchronized clock once, with its quality word and nothing else", () => {

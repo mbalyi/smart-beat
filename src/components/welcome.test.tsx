@@ -492,6 +492,38 @@ describe("Welcome: stem separation (#186)", () => {
     expect(onPracticeTogether).toHaveBeenCalledOnce();
   });
 
+  it("has an Edit together button right after Practice together (#281)", async () => {
+    const onEditTogether = vi.fn();
+    const onPracticeTogether = vi.fn();
+    const { user } = renderWithProviders(
+      <Welcome
+        onOpenFile={vi.fn()}
+        onPracticeTogether={onPracticeTogether}
+        onEditTogether={onEditTogether}
+        onNewSong={vi.fn()}
+        onShowShortcuts={vi.fn()}
+      />,
+    );
+    const buttons = screen.getAllByRole("button").map((button) => button.textContent);
+    expect(buttons.indexOf("Edit together")).toBe(buttons.indexOf("Practice together") + 1);
+    await user.click(screen.getByRole("button", { name: "Edit together" }));
+    expect(onEditTogether).toHaveBeenCalledOnce();
+    expect(onPracticeTogether).not.toHaveBeenCalled();
+    // A button, not a feature card of its own.
+    expect(
+      within(screen.getByRole("region", { name: "Features" })).queryByRole("heading", {
+        name: "Edit together",
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("leaves the Edit together button out without a handler", () => {
+    renderWithProviders(
+      <Welcome onOpenFile={vi.fn()} onNewSong={vi.fn()} onShowShortcuts={vi.fn()} />,
+    );
+    expect(screen.queryByRole("button", { name: "Edit together" })).not.toBeInTheDocument();
+  });
+
   it("leaves the Practice together button out without a handler", () => {
     renderWithProviders(
       <Welcome onOpenFile={vi.fn()} onNewSong={vi.fn()} onShowShortcuts={vi.fn()} />,

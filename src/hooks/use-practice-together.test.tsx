@@ -5,7 +5,7 @@ import { usePracticeTogether, type TogetherPlayer } from "@/hooks/use-practice-t
 import { hostOnLan, joinOnLan } from "@/lib/practice-together/lan";
 import { storeQualityChoice } from "@/lib/practice-together/quality-presets";
 import { hostOverInternet, joinOverInternet, rtcSupported } from "@/lib/practice-together/rtc";
-import type { Command } from "@/lib/practice-together/protocol";
+import type { Command, TogetherKind } from "@/lib/practice-together/protocol";
 import { Session, type SessionHooks } from "@/lib/practice-together/session";
 import {
   memoryAcceptor,
@@ -74,7 +74,12 @@ function listening(
 }
 
 /** The other computer: a real session on the far end of the pipe, recording what it is asked. */
-function peer(role: "host" | "guest", transport: PeerTransport, name = "Other") {
+function peer(
+  role: "host" | "guest",
+  transport: PeerTransport,
+  name = "Other",
+  mode?: TogetherKind,
+) {
   const log = {
     prepared: [] as Command[],
     scheduled: [] as Command[],
@@ -101,6 +106,7 @@ function peer(role: "host" | "guest", transport: PeerTransport, name = "Other") 
     score: { key: "score-a", bars: 8 },
     hooks,
     quality: "tight",
+    mode,
   });
   return { session, log };
 }
@@ -129,7 +135,7 @@ function setup() {
 type Setup = ReturnType<typeof setup>;
 
 /** The app hosts on the local network and `guest` joins; both are synchronized when this returns. */
-async function hosting(): Promise<Setup & { guest: ReturnType<typeof peer> }> {
+async function hosting(mode?: TogetherKind): Promise<Setup & { guest: ReturnType<typeof peer> }> {
   const pair = memoryPair({ up: 1, down: 1 });
   const room = listening(pair, {
     code: CODE,
@@ -138,7 +144,7 @@ async function hosting(): Promise<Setup & { guest: ReturnType<typeof peer> }> {
   });
   const context = setup();
   await act(async () => {
-    await context.result.current.host("lan");
+    await context.result.current.host("lan", mode);
   });
   const guest = peer("guest", pair[1], "Bass laptop");
   openPair(pair);
@@ -152,16 +158,17 @@ async function hosting(): Promise<Setup & { guest: ReturnType<typeof peer> }> {
 }
 
 /** The app joins a host (a real session on the far end); both are synchronized when this returns. */
-async function joining(): Promise<
-  Setup & { host: ReturnType<typeof peer>; pair: [PeerTransport, PeerTransport] }
-> {
+async function joining(
+  hostMode?: TogetherKind,
+  joinMode?: TogetherKind,
+): Promise<Setup & { host: ReturnType<typeof peer>; pair: [PeerTransport, PeerTransport] }> {
   const pair = memoryPair({ up: 1, down: 1 });
-  const host = peer("host", pair[0], "Drummer");
+  const host = peer("host", pair[0], "Drummer", hostMode);
   vi.mocked(joinOnLan).mockResolvedValue(pair[1]);
   openPair(pair);
   const context = setup();
   await act(async () => {
-    await context.result.current.join("lan", CODE);
+    await context.result.current.join("lan", CODE, joinMode);
   });
   await waitFor(() => expect(context.result.current.state?.phase).toBe("synchronized"), {
     timeout: 4000,
@@ -828,5 +835,129 @@ describe("usePracticeTogether: ending and remembering", () => {
     const { result } = setup();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(result.current.internetAvailable).toBe(false);
+  });
+});
+
+describe("usePracticeTogether: Edit together (#281)", () => {
+  it("hosts an Edit together session: the toolbar's transport plays only here", async () => {
+    const { result, player, guest } = await hosting("cowrite");
+    expect(result.current.mode).toBe("cowrite");
+    expect(result.current.group).not.toBeNull();
+    let handled = true;
+    act(() => {
+      handled = result.current.intercept({ kind: "playPause" });
+    });
+    expect(handled).toBe(false);
+    act(() => {
+      handled = result.current.intercept({ kind: "seekBar", bar: 3 });
+    });
+    expect(handled).toBe(false);
+    // Solo playback: the workspace plays on its own, and nothing goes to the guest.
+    act(() => result.current.setPlaying?.(true));
+    expect(result.current.playback).toBe("solo");
+    player.isPlaying.mockReturnValue(true);
+    act(() => {
+      handled = result.current.intercept({ kind: "stop" });
+    });
+    expect(handled).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(guest.log.prepared).toEqual([]);
+    expect(guest.log.scheduled).toEqual([]);
+  });
+
+  it("Play together starts everyone, stops solo playback first and shows it is the group's", async () => {
+    const { result, player, guest } = await hosting("cowrite");
+    // This player plays on its own when Play together is pressed.
+    act(() => result.current.setPlaying?.(true));
+    player.isPlaying.mockReturnValue(true);
+    act(() => result.current.group!.play());
+    await waitFor(() => expect(guest.log.scheduled[0]?.action).toBe("play"), { timeout: 3000 });
+    expect(guest.log.scheduled[0]).toMatchObject({ tick: 960, speed: 100 });
+    expect(player.pause).toHaveBeenCalled();
+    // The solo playback stopped (the player says so), then the group's start plays here.
+    act(() => result.current.setPlaying?.(false));
+    player.isPlaying.mockReturnValue(false);
+    await waitFor(() => expect(player.playPause).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    act(() => result.current.setPlaying?.(true));
+    expect(result.current.playback).toBe("group");
+    // While it runs, the solo Play waits; Stop stops it here only.
+    player.isPlaying.mockReturnValue(true);
+    let handled = false;
+    act(() => {
+      handled = result.current.intercept({ kind: "playPause" });
+    });
+    expect(handled).toBe(true);
+    expect(toast.info).toHaveBeenCalledWith("Group playback is running", expect.anything());
+    act(() => {
+      handled = result.current.intercept({ kind: "stop" });
+    });
+    expect(handled).toBe(false);
+  });
+
+  it("Pause together pauses the group, never a player's solo playback", async () => {
+    const { result, player, guest } = await hosting("cowrite");
+    act(() => result.current.setPlaying?.(true));
+    player.isPlaying.mockReturnValue(true);
+    act(() => result.current.group!.pause());
+    await waitFor(() => expect(guest.log.scheduled[0]?.action).toBe("pause"), { timeout: 3000 });
+    expect(player.pause).not.toHaveBeenCalled();
+  });
+
+  it("keeps everyone's own speed, loop and metronome: no settings are sent", async () => {
+    const { rerender, guest } = await hosting("cowrite");
+    rerender({ practice: { ...initialPractice(), speed: 70, metronome: true } });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(guest.log.prepared.filter((c) => c.action === "settings")).toHaveLength(0);
+  });
+
+  it("starts everyone when a guest presses Play together, whatever plays on the host", async () => {
+    const { player, guest } = await hosting("cowrite");
+    player.isPlaying.mockReturnValue(true);
+    act(() => void guest.session.request("play", 3840));
+    await waitFor(() => expect(guest.log.scheduled[0]?.action).toBe("play"), { timeout: 3000 });
+    expect(guest.log.scheduled[0]).toMatchObject({ tick: 3840 });
+    expect(player.pause).toHaveBeenCalled();
+  });
+
+  it("a guest plays on its own, asks for Play together, and takes no locked settings", async () => {
+    const { result, player, host } = await joining("cowrite", "cowrite");
+    expect(result.current.mode).toBe("cowrite");
+    expect(result.current.isGuest).toBe(true);
+    // The speed, loop, metronome and count-in stay this player's own.
+    expect(result.current.settingsLocked).toBe(false);
+    let handled = true;
+    act(() => {
+      handled = result.current.intercept({ kind: "playPause" });
+    });
+    expect(handled).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(host.log.requested).toEqual([]);
+    act(() => result.current.group!.play());
+    await waitFor(() => expect(host.log.requested).toEqual([["play", 960]]), { timeout: 3000 });
+    act(() => result.current.group!.stop());
+    await waitFor(() => expect(host.log.requested).toHaveLength(2), { timeout: 3000 });
+    expect(host.log.requested[1]).toEqual(["stop", 0]);
+    // Nothing played here as a group, so the Stop together left this player alone.
+    expect(player.stop).not.toHaveBeenCalled();
+  });
+
+  it("tells a guest that came with a Practice together code that this is Edit together", async () => {
+    const { result } = await joining("cowrite", "practice");
+    await waitFor(() => expect(result.current.mode).toBe("cowrite"));
+    expect(toast.info).toHaveBeenCalledWith(
+      "This is an Edit together session",
+      expect.objectContaining({ id: "together-mode" }),
+    );
+  });
+
+  it("tells a guest that expected Edit together that the host practises together", async () => {
+    const { result } = await joining(undefined, "cowrite");
+    expect(result.current.mode).toBe("practice");
+    expect(result.current.settingsLocked).toBe(true);
+    expect(toast.info).toHaveBeenCalledWith(
+      "This is a Practice together session",
+      expect.objectContaining({ id: "together-mode" }),
+    );
+    expect(result.current.group).toBeNull();
   });
 });

@@ -93,10 +93,18 @@ async function hostWithEditingGuest(app: Page): Promise<{ dialog: Locator }> {
   const card = app.getByRole("alertdialog", { name: "Let this player in?" });
   await expect(card).toBeVisible();
   await card.getByRole("button", { name: "Let in" }).click();
-  // The host tells the guest it may edit; the guest says what it has; the host brings it up to date.
-  await expect.poll(async () => (await edits(app)).some((e) => e.k === "rights")).toBe(true);
+  // The host tells the guest what it may do (view only, at first); the guest says what it has; the
+  // host brings it up to date.
+  await expect
+    .poll(async () => (await edits(app)).find((e) => e.k === "rights"))
+    .toMatchObject({ canEdit: false, hello: true });
   await guestSays(app, { k: "since", seq: -1, key: score.key });
   await expect.poll(async () => (await edits(app)).some((e) => e.k === "live")).toBe(true);
+  // Players join view-only (#271): the host lets Ann edit.
+  await dialog.getByRole("radio", { name: "Ann can edit" }).click();
+  await expect
+    .poll(async () => (await edits(app)).filter((e) => e.k === "rights").at(-1))
+    .toMatchObject({ canEdit: true });
   return { dialog };
 }
 
@@ -229,14 +237,13 @@ test.describe("Practice together: editing the tab together", () => {
     expect(name.y + name.height).toBeLessThanOrEqual(start.y + 2);
   });
 
-  test("turning editing off for guests ignores their edits, and the switch tells the guest", async ({
+  test("making a player view-only ignores their edits, and the player is told at once", async ({
     app,
   }) => {
     const { dialog } = await hostWithEditingGuest(app);
-    const toggle = dialog.getByRole("switch", { name: "Guests can edit the tab" });
-    await expect(toggle).toBeChecked();
-    await toggle.click();
-    await expect(toggle).not.toBeChecked();
+    const edit = dialog.getByRole("radio", { name: "Ann can edit" });
+    await expect(edit).toHaveAttribute("aria-checked", "true");
+    await dialog.getByRole("radio", { name: "Ann can view" }).click();
     await expect
       .poll(async () => (await edits(app)).filter((e) => e.k === "rights").at(-1))
       .toMatchObject({ canEdit: false });
@@ -249,6 +256,28 @@ test.describe("Practice together: editing the tab together", () => {
     // being sent the tab again instead.)
     expect((await edits(app)).filter((e) => e.k === "ops" && e.from === GUEST)).toHaveLength(0);
     expect(await app.evaluate(() => window.__practiceTogether.sentOf("tab-offer").length)).toBe(1);
+  });
+
+  test("Allow everyone lets the player edit, and turned off gives the player's own setting back", async ({
+    app,
+  }) => {
+    const { dialog } = await hostWithEditingGuest(app);
+    await dialog.getByRole("radio", { name: "Ann can view" }).click();
+    const everyone = dialog.getByRole("switch", { name: "Allow everyone to edit" });
+    await expect(everyone).not.toBeChecked();
+    await everyone.click();
+    await expect
+      .poll(async () => (await edits(app)).filter((e) => e.k === "rights").at(-1))
+      .toMatchObject({ canEdit: true });
+    await expect(dialog.getByRole("radio", { name: "Ann can edit" })).toBeDisabled();
+    await everyone.click();
+    await expect
+      .poll(async () => (await edits(app)).filter((e) => e.k === "rights").at(-1))
+      .toMatchObject({ canEdit: false });
+    await expect(dialog.getByRole("radio", { name: "Ann can view" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
   });
 
   test("a guest that is removed has no edit access any more", async ({ app }) => {
@@ -271,7 +300,8 @@ test.describe("Practice together: editing the tab together", () => {
     }) => {
       await app.emulateMedia({ colorScheme });
       const { dialog } = await hostWithEditingGuest(app);
-      await expect(dialog.getByRole("switch", { name: "Guests can edit the tab" })).toBeVisible();
+      await expect(dialog.getByRole("switch", { name: "Allow everyone to edit" })).toBeVisible();
+      await expect(dialog.getByRole("group", { name: "Edit access for Ann" })).toBeVisible();
       await expectNoA11yViolations(app);
     });
 

@@ -87,7 +87,7 @@ test.describe("clefs, barlines and bar repeats (#272)", () => {
 
     await restart(app, path);
     await openSong(app, path);
-    await app.getByRole("button", { name: "Edit" }).click();
+    await app.getByRole("button", { name: "Edit", exact: true }).click();
     await expect(sidebar(app)).toBeVisible();
     await waitForAnimations(app);
     await expect(

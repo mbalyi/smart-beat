@@ -64,7 +64,10 @@ test.describe("accessibility", () => {
       await emitMenuAction(app, "toggle-fretboard");
       await app.getByRole("button", { name: "Loop" }).click();
       await expect(app.getByRole("region", { name: "Fretboard" })).toBeVisible();
+      // This scan includes the one-time "New to editing?" tip. It times out after 10 s, and a
+      // later scan that caught its fade-out would read a half-transparent title: let it go first.
       await expectNoA11yViolations(app);
+      await expect(app.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 15_000 });
 
       await expect(app.getByRole("toolbar", { name: "Edit" })).toBeVisible();
       await expectNoA11yViolations(app);
@@ -264,6 +267,7 @@ test.describe("accessibility", () => {
       "Open a tab",
       ...(features["stem-separation"] ? ["Stem separation", "Open saved stems"] : []),
       "Practice together",
+      "Edit together",
       ...(features["audio-2-tab"] ? ["Import from Audio"] : []),
       "Keyboard shortcuts",
       "Take a tour",
@@ -288,7 +292,7 @@ test.describe("accessibility", () => {
     browserName,
   }) => {
     await openSong(app);
-    const edit = app.getByRole("button", { name: "Edit" });
+    const edit = app.getByRole("button", { name: "Edit", exact: true });
     await edit.focus();
     await app.keyboard.press("Enter");
     await expect(scoreRegion(app)).toBeFocused();

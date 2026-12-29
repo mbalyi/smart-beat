@@ -16,6 +16,11 @@ export interface EditOverlay {
   selection: Rect[];
   /** The other players' cursors, in Practice together (#216). */
   remote?: RemoteMark[];
+  /**
+   * Following another player (#277): the view goes where they are, so our own cursor is not
+   * kept in view.
+   */
+  follow?: boolean;
 }
 
 /**
@@ -78,7 +83,7 @@ function EditOverlayLayer({ overlay }: { overlay: EditOverlay }) {
   useEffect(() => {
     const anchor = anchorRef.current;
     const viewport = anchor?.closest<HTMLElement>("[data-score-viewport]");
-    if (anchor && viewport) keepInView(anchor, viewport);
+    if (anchor && viewport && !overlay.follow) keepInView(anchor, viewport);
   }, [overlay]);
 
   return (

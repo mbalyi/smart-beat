@@ -35,10 +35,31 @@ export const FEATURE_REGISTRY: readonly FeatureEntry[] = [
     tour: "midi",
   },
   {
+    id: "follow-player",
+    title: "Follow a player",
+    summary:
+      "While you edit a tab together in Practice together, the toolbar shows a badge for each other player, with their initials in their colour. Click one to follow that player: the view shows their track and keeps their cursor in sight as they move. Click it again, press Escape, scroll or make an edit of your own to stop.",
+    since: "1.4.0",
+  },
+  {
+    id: "edit-together",
+    title: "Edit together",
+    summary:
+      "Write a tab with others in one session: everyone can edit at the same time (the host can still set someone to View), the toolbar's Play plays only on your own computer, and Play together starts all of you at once, with the host's speed, loop and metronome. Start it from Edit together on the start screen, in the toolbar or in Playback › Edit Together, and join it with a code like Practice together.",
+    since: "1.4.0",
+  },
+  {
     id: "practice-together-sync",
     title: "Practice together stays together",
     summary:
       "Once a song plays in Practice together, the two computers no longer re-sync their clocks, so the music and every metronome sound stay together for the whole song. Stop or Pause on either computer stops both at once, even during a short connection drop, and the next Play syncs again. The room works over a cable or any local network, with a code for each network, and a Windows or Linux laptop can host a Wi-Fi network for the other computer to join.",
+    since: "1.4.0",
+  },
+  {
+    id: "practice-together-edit-access",
+    title: "Choose who edits in Practice together",
+    summary:
+      "Players join a Practice together session view-only. As the host, set View or Edit for each player, or turn on Allow everyone to edit. A player who wants to edit picks Request edit access, and you answer with Allow or Deny, even with the dialog closed.",
     since: "1.4.0",
   },
   {

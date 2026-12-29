@@ -31,7 +31,7 @@ async function switchTo(app: Page, name: string) {
 
 /** Turns on edit mode in the shown song; entering it focuses the score. */
 async function startEditing(app: Page) {
-  await app.getByRole("button", { name: "Edit" }).click();
+  await app.getByRole("button", { name: "Edit", exact: true }).click();
   await waitForAnimations(app); // the palette slides in and moves the score
   await expect(scoreRegion(app)).toBeFocused();
 }

@@ -1,3 +1,4 @@
+import editTogetherHero from "@/assets/edit-together/hero.webp";
 import exportStemsLogo from "@/assets/export-stems/logo.webp";
 import laneToTabLogo from "@/assets/lane-to-tab/logo.webp";
 import { FEATURES, type Feature } from "@/components/welcome-features";
@@ -13,6 +14,8 @@ const OWN: Record<string, string> = {
   "stem-export": exportStemsLogo,
   /** The Sheet from an audio lane dialog's own logo. */
   "audio-lane-transcription": laneToTabLogo,
+  /** The Edit together dialog's own hero picture (#281). */
+  "edit-together": editTogetherHero,
 };
 
 type HomeCard = Feature["title"];
@@ -21,7 +24,9 @@ type HomeCard = Feature["title"];
 const HOME_CARD: Record<string, HomeCard> = {
   // 1.4
   "midi-lanes": "Audio tracks & editing",
+  "follow-player": "Practice together",
   "practice-together-sync": "Practice together",
+  "practice-together-edit-access": "Practice together",
   "crash-reports-default": "Open, play and practice",
   "lane-record": "Audio tracks & editing",
   "lane-band-parity": "Audio tracks & editing",

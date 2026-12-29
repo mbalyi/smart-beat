@@ -92,6 +92,22 @@ describe("WorkspaceToolbar: Practice together (#158)", () => {
   });
 });
 
+describe("WorkspaceToolbar: Edit together (#281)", () => {
+  it("holds the solo Play while a Play together runs, and says why; Stop stays", async () => {
+    const { user, onPlayPause, onStop } = renderToolbar({
+      playing: true,
+      playLocked: "Group playback is running",
+    });
+    const pause = screen.getByRole("button", { name: "Pause" });
+    expect(pause).toBeDisabled();
+    await user.hover(pause.parentElement!);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Group playback is running");
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    expect(onStop).toHaveBeenCalledOnce();
+    expect(onPlayPause).not.toHaveBeenCalled();
+  });
+});
+
 describe("WorkspaceToolbar: the layout choice", () => {
   it("offers both layouts, and says why the page layout is off while it is locked", async () => {
     const onLayoutChange = vi.fn();

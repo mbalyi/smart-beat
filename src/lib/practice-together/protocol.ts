@@ -19,7 +19,22 @@ export const CAPABILITIES = [
   "lanes",
   /** Pause and Stop act at once on the guest, without a lead time or an answer (#258). */
   "halt",
+  /** A view-only guest may ask the host for edit access, and the host answers (#274). */
+  "ask-edit",
+  /** Edit together (#281): a co-writing session, where each player plays on their own too. */
+  "cowrite",
 ] as const;
+
+/**
+ * What a session is for (#281). `practice`: Practice together, the host starts and stops for
+ * everyone. `cowrite`: Edit together, everyone edits and plays on their own, and anyone can start
+ * a "Play together" for all. The host's kind is the session's.
+ */
+export type TogetherKind = "practice" | "cowrite";
+
+const KINDS: readonly string[] = ["practice", "cowrite"];
+const isKind = (value: unknown): value is TogetherKind =>
+  typeof value === "string" && KINDS.includes(value);
 
 /** One piece of a shared tab is this many bytes (about 11 K characters as base64, under a frame). */
 export const TAB_CHUNK_BYTES = 8 * 1024;
@@ -101,6 +116,8 @@ export type Message =
        * comes back by it (and turns a banned one away). Never leaves the two apps.
        */
       guest?: string;
+      /** The kind of session the guest asked for (an older app says none: Practice together). */
+      mode?: TogetherKind;
     }
   | {
       type: "welcome";
@@ -109,6 +126,8 @@ export type Message =
       name: string;
       /** What the host's app can do (a guest shares audio lanes only with a host that can). */
       caps?: string[];
+      /** The host's kind of session, which the guest takes (none: Practice together). */
+      mode?: TogetherKind;
     }
   | { type: "refuse"; reason: RefuseReason }
   | { type: "ping"; id: number; t0: number }
@@ -203,6 +222,13 @@ export type EditBody =
   | { k: "live"; seq: number }
   /** Guest to host: take the tab again (an edit could not be described, or the copies differ). */
   | { k: "resync" }
+  /** Guest to host: "may I edit?" (only to a host with "ask-edit"; one pending request per seat). */
+  | { k: "ask" }
+  /**
+   * Host to guest: the answer to an `ask`. A yes comes with `rights canEdit:true`; a no says in
+   * `retryMs` how long until the guest may ask again.
+   */
+  | { k: "ask-answer"; ok: boolean; retryMs?: number }
   /** Where a player's cursor is (a guest to the host, and the host to the others with who). */
   | { k: "presence"; cur: Presence | null; who?: string; name?: string; hue?: number };
 
@@ -218,7 +244,15 @@ export interface Presence {
   line?: number;
 }
 
-export type RefuseReason = "version" | "score" | "declined" | "busy" | "full" | "banned";
+export type RefuseReason =
+  | "version"
+  | "score"
+  | "declined"
+  | "busy"
+  | "full"
+  | "banned"
+  /** An Edit together host and a guest whose app does not know Edit together (#281). */
+  | "cowrite";
 
 /** What a host says in its goodbye when it removes a guest. */
 export type DismissReason = "kicked" | "banned";
@@ -317,7 +351,14 @@ function validEdit(b: unknown): b is EditBody {
     case "live":
       return isNumber(b.seq);
     case "resync":
+    case "ask":
       return true;
+    case "ask-answer":
+      return (
+        typeof b.ok === "boolean" &&
+        (b.retryMs === undefined ||
+          (isNumber(b.retryMs) && b.retryMs >= 0 && b.retryMs <= 24 * 60 * 60 * 1000))
+      );
     case "presence":
       return (
         (b.cur === null || validPresence(b.cur)) &&
@@ -346,7 +387,8 @@ function validMessage(m: unknown): m is Message {
         (score.origin === undefined || isNumber(score.origin)) &&
         (m.session === undefined || isString(m.session)) &&
         (m.resume === undefined || typeof m.resume === "boolean") &&
-        (m.guest === undefined || (isString(m.guest) && m.guest.length <= 64))
+        (m.guest === undefined || (isString(m.guest) && m.guest.length <= 64)) &&
+        (m.mode === undefined || isKind(m.mode))
       );
     }
     case "welcome":
@@ -354,7 +396,8 @@ function validMessage(m: unknown): m is Message {
         isString(m.session) &&
         isNumber(m.version) &&
         isString(m.name) &&
-        (m.caps === undefined || (Array.isArray(m.caps) && m.caps.every(isString)))
+        (m.caps === undefined || (Array.isArray(m.caps) && m.caps.every(isString))) &&
+        (m.mode === undefined || isKind(m.mode))
       );
     case "refuse":
       return isString(m.reason);

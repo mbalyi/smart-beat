@@ -273,5 +273,13 @@ describe("ScoreView", () => {
       rerender(view(at(900)));
       expect(scrollTo).toHaveBeenLastCalledWith({ left: 898, top: 200, behavior: "instant" });
     });
+
+    it("leaves the view alone while another player is followed (#277)", () => {
+      const { rerender } = render(view(null));
+      const scrollTo = scrolledRegion();
+      rerender(view({ ...at(1595), follow: true }));
+      rerender(view({ ...at(900), follow: true }));
+      expect(scrollTo).not.toHaveBeenCalled();
+    });
   });
 });

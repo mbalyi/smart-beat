@@ -5,6 +5,13 @@ import { ScoreEditor } from "@/lib/score/editor";
 import { kindOf } from "@/lib/score/ops/fields";
 import { subtree } from "@/lib/score/ops/ids";
 import { practiceSong } from "@/test/shared-edit";
+import { EditGrants } from "@/lib/practice-together/host-room";
+
+function allowingEveryone(): EditGrants {
+  const grants = new EditGrants();
+  grants.allowAll = true;
+  return grants;
+}
 
 const BEAT = "m0:t0.s0.v0.b0";
 const NOTE = "m0:t0.s0.v0.b0.n0";
@@ -24,6 +31,8 @@ function hostWithGuest() {
     send: (_seat, body) => void sent.push(body),
     setLive: () => undefined,
     shareTab: (seat) => void reshared.push(seat),
+    // These players edit along (the host let everyone, #271).
+    grants: allowingEveryone(),
   };
   const host = new HostEditing(editor, link, { name: "Host", currentKey: async () => "key" });
   host.receive("g1", { k: "since", seq: host.snapshot().seq, key: "key" });

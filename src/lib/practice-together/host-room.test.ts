@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  EditGrants,
   FLUSH_MS,
   HELLO_TIMEOUT_MS,
   HostRoom,
@@ -546,6 +547,32 @@ describe("kicking and banning", () => {
     expect(again.guest.session.snapshot.problem?.kind).toBe("banned");
   });
 
+  it("a kicked or banned player loses their edit access; the others keep theirs (#271)", async () => {
+    const host = makeHost();
+    await join(host, "Ann");
+    await join(host, "Bob");
+    const [ann, bob] = host.room.snapshot.peers!.map((p) => p.id) as [string, string];
+    host.room.grants.set(ann, true);
+    host.room.grants.set(bob, true);
+    host.room.kick(ann);
+    expect(host.room.grants.canEdit(ann)).toBe(false);
+    expect(host.room.grants.canEdit(bob)).toBe(true);
+    host.room.ban(bob);
+    expect(host.room.grants.canEdit(bob)).toBe(false);
+  });
+
+  it("a kicked player comes back view-only in Edit together too, where players join able to edit", async () => {
+    const host = makeHost({ mode: "cowrite" });
+    await join(host, "Ann");
+    const ann = host.room.snapshot.peers![0]!.id;
+    expect(host.room.grants.canEdit(ann)).toBe(true);
+    host.room.kick(ann);
+    expect(host.room.grants.canEdit(ann)).toBe(false);
+    // The host can still let them edit again.
+    host.room.grants.set(ann, true);
+    expect(host.room.grants.canEdit(ann)).toBe(true);
+  });
+
   it("ignores a kick or a ban of someone who is not there", async () => {
     const host = makeHost();
     await join(host, "Ann");
@@ -669,5 +696,85 @@ describe("while the host plays (#258)", () => {
     expect(await run(host)).toBe("started");
     const command = sent.indexOf("cmd");
     expect(sent.slice(0, command).filter((t) => t === "ping")).toHaveLength(REFRESH_PINGS);
+  });
+});
+
+describe("edit grants (#271)", () => {
+  it("are view-only by default, per player, and Allow everyone overrides without forgetting", () => {
+    const grants = new EditGrants();
+    expect(grants.canEdit("a")).toBe(false);
+    grants.set("a", true);
+    expect(grants.canEdit("a")).toBe(true);
+    expect(grants.canEdit("b")).toBe(false);
+    grants.allowAll = true;
+    expect(grants.canEdit("b")).toBe(true);
+    expect(grants.granted("b")).toBe(false);
+    grants.allowAll = false;
+    expect([grants.canEdit("a"), grants.canEdit("b")]).toEqual([true, false]);
+    grants.drop("a");
+    expect(grants.canEdit("a")).toBe(false);
+  });
+
+  it("can let every player edit by default, and one can still be set to View", () => {
+    const grants = new EditGrants(true);
+    expect(grants.canEdit("a")).toBe(true);
+    grants.set("a", false);
+    expect(grants.canEdit("a")).toBe(false);
+  });
+});
+
+describe("an Edit together room (#281)", () => {
+  it("welcomes guests to Edit together, and every player may edit until the host says View", async () => {
+    const host = makeHost({ mode: "cowrite" });
+    expect(host.room.mode).toBe("cowrite");
+    expect(host.room.snapshot.mode).toBe("cowrite");
+    // A guest that came with a Practice together code takes the host's kind of session.
+    const { guest } = await join(host, "Ann");
+    expect(guest.session.snapshot.phase).toBe("synchronized");
+    expect(guest.session.snapshot.mode).toBe("cowrite");
+    const ann = host.room.snapshot.peers![0]!.id;
+    expect(host.room.grants.byDefault).toBe(true);
+    expect(host.room.grants.canEdit(ann)).toBe(true);
+    host.room.grants.set(ann, false);
+    expect(host.room.grants.canEdit(ann)).toBe(false);
+  });
+
+  it("turns away an app that does not know Edit together, with a reason it can explain", async () => {
+    const host = makeHost({ mode: "cowrite" });
+    const pair = memoryPair({ up: 2, down: 2 });
+    const said: string[] = [];
+    pair[1].onFrame((text) => said.push(text));
+    openPair(pair);
+    host.acceptor.arrive(pair[0] as GuestLink, { address: "10.0.0.9" });
+    // What an app from before #281 says: no "cowrite" among its capabilities.
+    pair[1].send(
+      encode(
+        {
+          type: "hello",
+          name: "Old app",
+          role: "guest",
+          caps: ["transport", "tab", "edit", "lanes", "halt"],
+          score: SCORE,
+          guest: "old0000000000000",
+        },
+        1,
+      ),
+    );
+    await vi.advanceTimersByTimeAsync(500);
+    expect(said.map((t) => JSON.parse(t).msg)).toContainEqual({
+      type: "refuse",
+      reason: "version",
+    });
+    expect(host.log.approvals).toEqual([]);
+    expect(host.room.snapshot.peers).toEqual([]);
+  });
+
+  it("is Practice together by default: players join view-only, as before", async () => {
+    const host = makeHost();
+    expect(host.room.mode).toBe("practice");
+    const { guest } = await join(host, "Ann", { mode: "cowrite" });
+    // A guest that asked for Edit together takes the host's Practice together.
+    expect(guest.session.snapshot.mode).toBe("practice");
+    expect(host.room.grants.canEdit(host.room.snapshot.peers![0]!.id)).toBe(false);
   });
 });

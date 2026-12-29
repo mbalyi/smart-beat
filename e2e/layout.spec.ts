@@ -26,7 +26,7 @@ test.describe("song layout (#35)", () => {
     app,
   }) => {
     await openSong(app);
-    await app.getByRole("button", { name: "Edit" }).click();
+    await app.getByRole("button", { name: "Edit", exact: true }).click();
     await settled(app.getByRole("complementary", { name: "Note palette" }));
 
     const palette = await app.getByRole("complementary", { name: "Note palette" }).boundingBox();
@@ -52,12 +52,12 @@ test.describe("song layout (#35)", () => {
     await expect(app.getByText(/Turn on edit mode/)).toHaveCount(0);
     const wide = (await scoreRegion(app).boundingBox())!.width;
 
-    await app.getByRole("button", { name: "Edit" }).click();
+    await app.getByRole("button", { name: "Edit", exact: true }).click();
     await settled(palette);
     const narrow = (await scoreRegion(app).boundingBox())!.width;
     expect(narrow).toBeLessThan(wide - 200);
 
-    await app.getByRole("button", { name: "Edit" }).click();
+    await app.getByRole("button", { name: "Edit", exact: true }).click();
     await expect(palette).toHaveCount(0);
     await expect
       .poll(async () => (await scoreRegion(app).boundingBox())!.width)
@@ -146,6 +146,28 @@ test.describe("song layout (#35)", () => {
     // Only the shown song's controls are there.
     await openSong(app, STRUCTURE_SONG);
     await expect(header.getByRole("group", { name: "Display" })).toHaveCount(1);
+  });
+
+  test("the first edit does not make the header taller, so the score stays where it was", async ({
+    app,
+  }) => {
+    // The size the editing specs run at: the header's controls fill one row there.
+    await app.setViewportSize({ width: 1280, height: 720 });
+    await openSong(app);
+    await app.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(app.getByRole("toolbar", { name: "Edit" })).toBeVisible();
+    const header = app.getByRole("banner");
+    const before = (await header.boundingBox())!.height;
+    const viewport = app.locator("[data-score-viewport]");
+    const top = (await viewport.boundingBox())!.y;
+    const fret = scoreRegion(app).locator(".at-surface svg text").filter({ hasText: /^\d+$/ });
+    // alphaTab's drawing surface takes the pointer events for the text on it.
+    await fret.first().click({ force: true });
+    await app.keyboard.press("Delete");
+    // The Edited mark appears, and takes no room in the row.
+    await expect(app.getByText("Edited")).toBeVisible();
+    expect((await header.boundingBox())!.height).toBe(before);
+    expect((await viewport.boundingBox())!.y).toBe(top);
   });
 
   test("shows the LCD display, transport, zoom and undo/redo in the toolbar", async ({ app }) => {

@@ -207,7 +207,7 @@ test.describe("narrow window (800px)", () => {
   test("puts the palette above the score while editing", async ({ app }) => {
     await app.setViewportSize({ width: 800, height: 900 });
     await openSong(app);
-    await app.getByRole("button", { name: "Edit" }).click();
+    await app.getByRole("button", { name: "Edit", exact: true }).click();
     const palette = (await app.getByRole("complementary", { name: "Note palette" }).boundingBox())!;
     const score = (await app.getByRole("region", { name: /^Score:/ }).boundingBox())!;
     expect(palette.y + palette.height).toBeLessThanOrEqual(score.y + 1);

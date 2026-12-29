@@ -11,7 +11,7 @@
 export const FEATURE_GROUPS = {
   "record-import": ["**/record-to-tab.spec.ts", "**/audio-transcription.spec.ts"],
   stems: ["**/stem-separation.spec.ts", "**/stem-cloud.spec.ts", "**/stem-export.spec.ts"],
-  "practice-together": ["**/practice-together*.spec.ts"],
+  "practice-together": ["**/practice-together*.spec.ts", "**/edit-together.spec.ts"],
   "audio-lanes": ["**/audio-lanes*.spec.ts"],
   "midi-lanes": ["**/midi-lanes*.spec.ts"],
   edit: [

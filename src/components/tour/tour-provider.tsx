@@ -285,7 +285,10 @@ export function TourProvider({ children }: { children: ReactNode }) {
       hint: (id, tour, message) => {
         if (!state || state.hints[id] || run) return;
         update((s) => ({ ...s, hints: { ...s.hints, [id]: true } }));
+        // One toast per hint: a second call before the state updates (Strict Mode runs a mount
+        // effect twice) replaces it instead of stacking an identical copy.
         toast(message, {
+          id: `hint-${id}`,
           action: tour ? { label: "Show me", onClick: () => start(tour) } : undefined,
           duration: 10000,
         });

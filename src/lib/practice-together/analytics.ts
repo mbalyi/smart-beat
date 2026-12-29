@@ -52,6 +52,17 @@ export const presetChosen = (choice: string) => track("practice_together_preset"
 /** A shared start ran on this computer. */
 export const sharedStart = () => track("practice_together_play");
 
+// ----- Edit together (#281) --------------------------------------------------------------------
+
+/** Where the Edit together dialog was opened from. */
+export const cowriteOpened = (from: OpenedFrom) => track("edit_together_open", from);
+/** An Edit together session was hosted. */
+export const cowriteHosted = (connection: Connection) => track("edit_together_host", connection);
+/** An Edit together session was joined (the host's welcome said so). */
+export const cowriteJoined = (connection: Connection) => track("edit_together_join", connection);
+/** Someone here pressed Play together: everyone in the session starts. */
+export const groupPlayed = () => track("edit_together_play");
+
 /**
  * Watches one session's state and counts what happens in it, each at most once: the first
  * synchronized clock, each new problem, a tab sent or received, and how it ended and how long it
