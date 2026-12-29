@@ -172,6 +172,8 @@ test.describe("Stem separation (#186)", () => {
       .pop()!
       .replace(/\.[^.]+$/, "");
     await expect(app.getByRole("heading", { level: 1, name })).toBeVisible();
+    // The dialog fades out over the page: a click at a point of the page would still hit it.
+    await expect(app.getByRole("dialog")).toHaveCount(0);
     return app.getByRole("list", { name: "Stems" });
   }
 

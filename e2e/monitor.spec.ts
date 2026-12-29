@@ -40,8 +40,12 @@ for (const colorScheme of ["light", "dark"] as const) {
     const settings = app.getByRole("dialog", { name: "Settings" });
     await expect(settings.getByRole("combobox", { name: "Channel" })).toBeVisible();
     await app.keyboard.press("Escape");
-    if (!(await popup.isVisible())) await trigger.click();
-    await popup.getByRole("button", { name: "Input effects" }).click();
+    await expect(settings).toHaveCount(0);
+    // The popup may close late, a moment after the dialog: open it again if it does.
+    await expect(async () => {
+      if (!(await popup.isVisible())) await trigger.click();
+      await popup.getByRole("button", { name: "Input effects" }).click({ timeout: 2_000 });
+    }).toPass();
     const board = app.getByRole("dialog", { name: "Pedalboard: Monitor" });
     await board.getByRole("switch", { name: "Use third-party plugins" }).click();
     await board.getByRole("button", { name: "Scan for plugins" }).click();
@@ -60,6 +64,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       .toMatchObject({ type: "plugin", name: "Test Amp", state: "aGk=" });
     await expectNoA11yViolations(app);
     await app.keyboard.press("Escape");
+    await expect(board).toHaveCount(0);
     if (!(await popup.isVisible())) await trigger.click();
     await monitor.click();
     await expect.poll(() => app.evaluate(() => window.__engineMonitor?.params.enabled)).toBe(false);
