@@ -23,15 +23,16 @@ test.skip(
 
 /**
  * Waits until the dialog finished fading in, so that axe does not read half-transparent text, and
- * moves the pointer away, so that no button is scanned in its hover colour.
+ * moves the pointer away, so that no button is scanned in its hover colour. A dialog that hands
+ * over stays in the page while it fades out, so it has to be gone before the new one is read.
  */
 async function settled(app: Page) {
   await app.mouse.move(0, 0);
   await expect
     .poll(() =>
       app.evaluate(() => {
-        const el = document.querySelector('[role="dialog"]');
-        return el ? getComputedStyle(el).opacity : "0";
+        const open = document.querySelectorAll('[role="dialog"]');
+        return open.length === 1 ? getComputedStyle(open[0]).opacity : "0";
       }),
     )
     .toBe("1");
