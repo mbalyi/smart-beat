@@ -102,3 +102,51 @@ fn guitar_pro_keeps_its_own_exported_type() {
     );
     assert!(gp.get("contentTypes").is_none());
 }
+
+fn macos_associations() -> Vec<Value> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tauri.macos.conf.json");
+    let config: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    config["bundle"]["fileAssociations"]
+        .as_array()
+        .expect("tauri.macos.conf.json has bundle.fileAssociations")
+        .clone()
+}
+
+/// Without an `exportedType`, Tauri also turns an `audio/*` mimeType into `public.audio` in
+/// `LSItemContentTypes`, which would offer Smart Beat for every audio file (MP3, WAV…). So the
+/// macOS config (it replaces the whole list) leaves out only the MIDI mimeType; the Linux
+/// `.desktop` file keeps it from `tauri.conf.json`. Any other difference is a list out of step.
+#[test]
+fn macos_list_is_the_main_one_without_the_midi_mime_type() {
+    let mut expected = associations();
+    for association in &mut expected {
+        if association["ext"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e == "mid")
+        {
+            association.as_object_mut().unwrap().remove("mimeType");
+        }
+    }
+    assert_eq!(macos_associations(), expected);
+}
+
+/// The generic types Tauri infers from a mimeType's family when there is no exported type.
+#[test]
+fn no_macos_type_claims_a_whole_family_of_files() {
+    for association in macos_associations() {
+        if association.get("exportedType").is_some() {
+            continue;
+        }
+        let name = association["name"].as_str().unwrap_or_default();
+        if let Some(mime) = association["mimeType"].as_str() {
+            for family in ["audio/", "image/", "video/", "text/"] {
+                assert!(
+                    !mime.split(';').any(|m| m.starts_with(family)),
+                    "{name}: {mime} would add a generic public.* type on macOS"
+                );
+            }
+        }
+    }
+}
