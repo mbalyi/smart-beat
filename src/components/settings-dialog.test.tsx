@@ -552,6 +552,21 @@ describe("SettingsDialog: Open MIDI files with Smart Beat (#288)", () => {
     expect(await screen.findByRole("button", { name: "Check again" })).toBeInTheDocument();
   });
 
+  it("keeps the switch, not the Windows button, when Linux cannot read the default", async () => {
+    const calls = mockTauri();
+    backend.midiDefault = { supported: true, isDefault: null, opensSettings: false };
+    const { user } = renderSettings();
+
+    const toggle = await screen.findByRole("switch", SWITCH);
+    expect(
+      screen.queryByRole("button", { name: "Open Default apps settings" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Windows/)).not.toBeInTheDocument();
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).toBeChecked());
+    expect(calls.filter((c) => c.cmd === "make_midi_default_app")).toHaveLength(1);
+  });
+
   it("says so when this version cannot set it", async () => {
     mockTauri();
     backend.midiDefault = { supported: false, isDefault: false, opensSettings: false };

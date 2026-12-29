@@ -452,7 +452,9 @@ function MidiDefaultSetting({
   };
 
   const on = state.isDefault === true;
-  const unknown = state.isDefault === null;
+  // Only Windows sends the user to Settings; elsewhere an unknown state still offers the switch,
+  // which sets the default and reads it back.
+  const unknown = state.isDefault === null && state.opensSettings;
   const description = on
     ? `Double-clicking a .mid or .midi file opens it in Smart Beat. Smart Beat cannot switch this off itself: to open MIDI files with another app, ${otherAppHint(os)}.`
     : state.opensSettings
