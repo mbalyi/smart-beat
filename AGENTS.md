@@ -31,12 +31,13 @@ Use English for replies, issues, pull requests, commits and docs.
 - A new or visibly changed user-facing feature is offered to the guided tour (#84): ask whether it belongs in the main tour, a mini-tour, a one-time hint or "What's new", and record its release in `src/lib/tour/feature-registry.ts` (`since`). Details are in the `implement-issues` skill.
 - A new or reworked dialog uses the modern layout of Record to tab, AI Models, Import from Audio and What's new (neon frame, logo, graffiti art, stepper, pinned footer). The structure is in the `dialog-design` skill.
 - At the end of feature work, build and install the Mac app when the host and available permissions allow it.
+- For several issue groups delivered in a row, use the orchestrated mode in `docs/workflows/orchestrated-batches.md`: one batch session at a time, only the affected e2e specs locally, build without install, and a self-review before the PR.
 
 ## Skills
 
 Shared skills live in `.agents/skills/`. Codex discovers them there. Claude Code uses symlinks in `.claude/skills/` that point to the same files. See `docs/ai-agents.md` for the layout and tool availability notes.
 
-Shared skills: `implement-issues`, `ship-pr`, `fix-ci`, `install-mac-app`, `gp-file-smoke-test`, `ui-visual-check`, `dialog-design`, `review-pr`, `process-asset`, `user-stories-to-issues`.
+Shared skills: `implement-issues`, `ship-pr`, `fix-ci`, `install-mac-app`, `gp-file-smoke-test`, `ui-visual-check`, `dialog-design`, `review-pr`, `process-asset`, `user-stories-to-issues`, `orchestrate-batches`, `implement-batch`, `self-review-fix`.
 
 ## Licensing
 

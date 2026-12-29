@@ -25,6 +25,10 @@ The skills describe outcomes and prefer portable commands, but some actions need
 
 If an integration is missing, continue with the documented fallback where possible and name any action that remains unavailable. Do not claim an external action succeeded unless the tool confirms it.
 
+## Workflows
+
+- [Orchestrated batches](workflows/orchestrated-batches.md): deliver several issue groups in a row, one batch session at a time. Uses the `orchestrate-batches`, `implement-batch` and `self-review-fix` skills.
+
 ## Contributing
 
 Follow [`CONTRIBUTING.md`](../CONTRIBUTING.md), including the test, accessibility, responsiveness and licensing requirements. User authorization in the current conversation takes precedence over a skill's request for approval.
