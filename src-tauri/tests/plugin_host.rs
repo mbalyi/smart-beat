@@ -799,3 +799,430 @@ fn an_identical_chain_update_retries_a_rejected_preset() {
         &pool.find(address(0, 0, 0), &spec(0.75, 4)).unwrap()
     ));
 }
+
+/// The helper's side of process-isolation protocol v2 (`vst3-host` 0.13), spoken
+/// line by line so that the order of the messages is under the test's control,
+/// and once through the library's own host.
+mod protocol {
+    use super::*;
+    use smart_beat_lib::audio::plugin_wire::{
+        AUDIO_PROTOCOL_VERSION, AudioCommand, Command as WireCommand, SharedAudio,
+    };
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Child, ChildStdin, Stdio};
+    use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+    use vst3_host::process_isolation::{
+        HelperProcessConfig, HostCommand, HostResponse, IsolationError,
+        PROCESS_ISOLATION_CAP_REALTIME_IPC, PROCESS_ISOLATION_PROTOCOL_VERSION,
+        PROCESS_ISOLATION_REQUIRED_CAPABILITIES, PluginHostProcess,
+    };
+
+    const HELPER: &str = env!("CARGO_BIN_EXE_vst3-host-helper");
+    /// Generous: the first launch of a fresh binary can be slow to start.
+    const REPLY: Duration = Duration::from_secs(30);
+
+    struct Helper {
+        child: Child,
+        stdin: ChildStdin,
+        lines: Receiver<String>,
+    }
+
+    impl Helper {
+        fn spawn() -> Self {
+            let mut child = Command::new(HELPER)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let stdin = child.stdin.take().unwrap();
+            let stdout = BufReader::new(child.stdout.take().unwrap());
+            let (sender, lines) = mpsc::channel();
+            std::thread::spawn(move || {
+                for line in stdout.lines().map_while(Result::ok) {
+                    if sender.send(line).is_err() {
+                        break;
+                    }
+                }
+            });
+            Self {
+                child,
+                stdin,
+                lines,
+            }
+        }
+
+        fn greeted() -> Self {
+            let mut helper = Self::spawn();
+            let reply = helper.ask(&hello(
+                PROCESS_ISOLATION_PROTOCOL_VERSION,
+                PROCESS_ISOLATION_REQUIRED_CAPABILITIES,
+            ));
+            assert!(matches!(reply, HostResponse::Hello { .. }), "{reply:?}");
+            helper
+        }
+
+        /// Writes all the lines at once, so later ones are already waiting when
+        /// the helper reads the first. It may have exited before the write ends.
+        fn send(&mut self, lines: &[String]) {
+            let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+            let _ = self.stdin.write_all(text.as_bytes());
+            let _ = self.stdin.flush();
+        }
+
+        fn reply(&mut self) -> HostResponse {
+            let line = self
+                .lines
+                .recv_timeout(REPLY)
+                .unwrap_or_else(|e| panic!("no reply from the helper: {e}"));
+            serde_json::from_str(&line).unwrap_or_else(|e| panic!("bad reply {line}: {e}"))
+        }
+
+        fn ask(&mut self, line: &str) -> HostResponse {
+            self.send(&[line.to_string()]);
+            self.reply()
+        }
+
+        fn command(&mut self, command: &HostCommand) -> HostResponse {
+            self.ask(&json(command))
+        }
+
+        /// The helper says nothing more and exits by itself, with stdin still open.
+        fn assert_exits(mut self) {
+            match self.lines.recv_timeout(Duration::from_secs(10)) {
+                Err(RecvTimeoutError::Disconnected) => {}
+                Err(RecvTimeoutError::Timeout) => panic!("the helper did not exit"),
+                Ok(line) => panic!("the helper answered after refusing the host: {line}"),
+            }
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while self.child.try_wait().unwrap().is_none() {
+                assert!(Instant::now() < deadline, "the helper did not exit");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+
+    impl Drop for Helper {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    fn json<T: serde::Serialize>(value: &T) -> String {
+        serde_json::to_string(value).unwrap()
+    }
+
+    fn hello(protocol_version: u32, required_capabilities: u32) -> String {
+        json(&HostCommand::Hello {
+            protocol_version,
+            required_capabilities,
+        })
+    }
+
+    fn load_plugin(path: &Path) -> HostCommand {
+        HostCommand::LoadPlugin {
+            path: path.to_string_lossy().into_owned(),
+            sample_rate: 48_000.0,
+            block_size: 64,
+            tempo: 120.0,
+            time_sig_numerator: 4,
+            time_sig_denominator: 4,
+            class_id: None,
+        }
+    }
+
+    fn load_state(gain: f32) -> HostCommand {
+        HostCommand::LoadState {
+            data: spec(gain, 0).state,
+            context: Default::default(),
+        }
+    }
+
+    fn note_on(tuning_cents: f32) -> HostCommand {
+        HostCommand::NoteOn {
+            channel: 0,
+            note: 60,
+            velocity: 100,
+            sample_offset: 0,
+            tuning_cents,
+        }
+    }
+
+    /// A private copy of the fixture that records whether its code ever ran.
+    struct Witness {
+        _dir: tempfile::TempDir,
+        path: PathBuf,
+    }
+
+    impl Witness {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("Witness.clap");
+            std::fs::copy(&fixture().path, &path).unwrap();
+            std::fs::write(dir.path().join("Witness.clap.witness"), b"").unwrap();
+            Self { _dir: dir, path }
+        }
+
+        fn ran(&self) -> bool {
+            self.path.with_file_name("Witness.clap.ran").exists()
+        }
+    }
+
+    /// Sends `first` with a plugin load behind it, and expects one plain error,
+    /// an exit, and a plugin that never ran.
+    fn assert_refused(first: String) {
+        let plugin = Witness::new();
+        let mut helper = Helper::spawn();
+        helper.send(&[first.clone(), json(&load_plugin(&plugin.path))]);
+        let reply = helper.reply();
+        assert!(
+            matches!(reply, HostResponse::Error { .. }),
+            "{first}: {reply:?}"
+        );
+        helper.assert_exits();
+        assert!(!plugin.ran(), "{first}: the plugin ran");
+    }
+
+    #[test]
+    fn the_handshake_agrees_on_version_2_and_the_required_capabilities() {
+        let mut helper = Helper::spawn();
+        let reply = helper.ask(&hello(
+            PROCESS_ISOLATION_PROTOCOL_VERSION,
+            PROCESS_ISOLATION_REQUIRED_CAPABILITIES,
+        ));
+        let HostResponse::Hello {
+            protocol_version,
+            capabilities,
+        } = reply
+        else {
+            panic!("{reply:?}");
+        };
+        assert_eq!(protocol_version, 2);
+        assert_eq!(
+            capabilities & PROCESS_ISOLATION_REQUIRED_CAPABILITIES,
+            PROCESS_ISOLATION_REQUIRED_CAPABILITIES,
+            "advertised {capabilities:#x}"
+        );
+        // An advertised capability is a promise; a missing one is refused by name.
+        let reply = helper.command(&HostCommand::DetachRealtimeTransport);
+        let refused = matches!(
+            &reply,
+            HostResponse::UnsupportedCommand { command, .. }
+                if command == "DetachRealtimeTransport"
+        );
+        assert_eq!(
+            refused,
+            capabilities & PROCESS_ISOLATION_CAP_REALTIME_IPC == 0,
+            "capabilities {capabilities:#x}, reply {reply:?}"
+        );
+        // The handshake really opened the helper, also for a plugin load.
+        let plugin = Witness::new();
+        let reply = helper.command(&load_plugin(&plugin.path));
+        assert!(
+            matches!(reply, HostResponse::PluginInfo { .. }),
+            "{reply:?}"
+        );
+        assert!(plugin.ran(), "the witness must notice a real load");
+    }
+
+    #[test]
+    fn a_command_before_hello_is_refused_and_runs_nothing() {
+        // A plugin command, as a pre-v2 host would send it.
+        let plugin = Witness::new();
+        let mut helper = Helper::spawn();
+        helper.send(&[
+            json(&load_plugin(&plugin.path)),
+            hello(
+                PROCESS_ISOLATION_PROTOCOL_VERSION,
+                PROCESS_ISOLATION_REQUIRED_CAPABILITIES,
+            ),
+            json(&load_plugin(&plugin.path)),
+        ]);
+        let reply = helper.reply();
+        assert!(matches!(reply, HostResponse::Error { .. }), "{reply:?}");
+        helper.assert_exits();
+        assert!(!plugin.ran(), "a load before the handshake ran the plugin");
+
+        assert_refused(json(&HostCommand::LatencySamples));
+        assert_refused(r#"{"FutureCommand":{}}"#.into());
+        // Our own audio messages are commands too.
+        let (mapping, _audio) = SharedAudio::create().unwrap();
+        assert_refused(json(&WireCommand::Audio(AudioCommand::AttachAudio {
+            path: mapping.path().into(),
+            version: AUDIO_PROTOCOL_VERSION,
+        })));
+        assert_refused(json(&WireCommand::Audio(AudioCommand::ProcessShared {
+            frames: 64,
+        })));
+    }
+
+    #[test]
+    fn a_wrong_version_or_an_unmet_capability_is_refused() {
+        let required = PROCESS_ISOLATION_REQUIRED_CAPABILITIES;
+        assert_refused(hello(PROCESS_ISOLATION_PROTOCOL_VERSION - 1, required));
+        assert_refused(hello(PROCESS_ISOLATION_PROTOCOL_VERSION + 1, required));
+        assert_refused(hello(
+            PROCESS_ISOLATION_PROTOCOL_VERSION,
+            required | 1 << 31,
+        ));
+    }
+
+    #[test]
+    fn an_unsupported_command_is_named_and_the_helper_carries_on() {
+        let mut helper = Helper::greeted();
+        let reply = helper.command(&load_plugin(&fixture().path));
+        assert!(
+            matches!(reply, HostResponse::PluginInfo { .. }),
+            "{reply:?}"
+        );
+        let reply = helper.command(&load_state(0.5));
+        assert!(matches!(reply, HostResponse::Success { .. }), "{reply:?}");
+
+        for (line, name) in [
+            (r#"{"FutureCommand":{"value":1}}"#, "FutureCommand"),
+            (r#""FutureQuery""#, "FutureQuery"),
+        ] {
+            let reply = helper.ask(line);
+            assert!(
+                matches!(&reply, HostResponse::UnsupportedCommand { command, .. } if command == name),
+                "{line}: {reply:?}"
+            );
+        }
+        // Broken lines and broken known commands are ordinary errors.
+        for line in ["not json", r#"{"NoteOn":{}}"#] {
+            let reply = helper.ask(line);
+            assert!(
+                matches!(reply, HostResponse::Error { .. }),
+                "{line}: {reply:?}"
+            );
+        }
+        // Commands new in 0.13 are decoded and answered once each.
+        for command in [
+            HostCommand::TransportState,
+            HostCommand::ContinuousTimeSamples,
+            HostCommand::QueryGuiState,
+        ] {
+            let reply = helper.command(&command);
+            assert!(
+                !matches!(&reply, HostResponse::Error { message } if message.starts_with("Invalid command")),
+                "{command:?}: {reply:?}"
+            );
+        }
+
+        // Still the same plugin with the same preset, and no stray reply queued.
+        let reply = helper.command(&HostCommand::SaveState);
+        let HostResponse::State { data } = reply else {
+            panic!("{reply:?}");
+        };
+        assert_eq!(&data[..4], &0.5f32.to_le_bytes());
+    }
+
+    #[test]
+    fn a_tuned_note_on_is_understood() {
+        let mut helper = Helper::greeted();
+        let legacy = r#"{"NoteOn":{"channel":0,"note":60,"velocity":100,"sample_offset":0}}"#;
+        // There is no VST3 fixture, so no voice can start. With nothing loaded
+        // the tuned and the pre-tuning form must both decode and reach the
+        // plugin lookup, which is an ordinary error.
+        for line in [json(&note_on(31.25)), legacy.to_string()] {
+            let reply = helper.ask(&line);
+            assert!(
+                matches!(&reply, HostResponse::Error { message } if !message.starts_with("Invalid command")),
+                "{line}: {reply:?}"
+            );
+        }
+        // Our CLAP path starts no per-note voices: it may only say so by name.
+        let reply = helper.command(&load_plugin(&fixture().path));
+        assert!(
+            matches!(reply, HostResponse::PluginInfo { .. }),
+            "{reply:?}"
+        );
+        let reply = helper.command(&note_on(31.25));
+        assert!(
+            matches!(&reply, HostResponse::UnsupportedCommand { command, .. } if command == "NoteOn"),
+            "{reply:?}"
+        );
+        let reply = helper.command(&HostCommand::LatencySamples);
+        assert!(
+            matches!(reply, HostResponse::LatencySamples { samples: 0 }),
+            "{reply:?}"
+        );
+    }
+
+    #[test]
+    fn the_library_host_negotiates_and_runs_a_clap_plugin() {
+        let mut host = PluginHostProcess::with_config(HelperProcessConfig::sidecar(
+            Some(PathBuf::from(HELPER)),
+            REPLY,
+        ))
+        .unwrap();
+        assert_eq!(host.protocol_version(), PROCESS_ISOLATION_PROTOCOL_VERSION);
+        assert_eq!(
+            host.negotiated_capabilities() & PROCESS_ISOLATION_REQUIRED_CAPABILITIES,
+            PROCESS_ISOLATION_REQUIRED_CAPABILITIES
+        );
+        let reply = host.send_command(load_plugin(&fixture().path)).unwrap();
+        assert!(
+            matches!(&reply, HostResponse::PluginInfo { name, .. } if name == "Synthetic gain"),
+            "{reply:?}"
+        );
+        for command in [HostCommand::StartProcessing, load_state(0.5)] {
+            let reply = host.send_command(command).unwrap();
+            assert!(matches!(reply, HostResponse::Success { .. }), "{reply:?}");
+        }
+        let process = || HostCommand::Process {
+            inputs: vec![vec![0.25; 64], vec![-0.25; 64]],
+            frames: 64,
+        };
+        let reply = host.send_command(process()).unwrap();
+        let HostResponse::AudioOutput { outputs, .. } = reply else {
+            panic!("{reply:?}");
+        };
+        assert_eq!(outputs, [vec![0.125; 64], vec![-0.125; 64]]);
+
+        // The typed refusal reaches the library host and leaves the helper usable.
+        let error = host
+            .send_command_typed(HostCommand::DetachRealtimeTransport)
+            .unwrap_err();
+        assert!(
+            matches!(&error, IsolationError::UnsupportedCommand { command, .. }
+                if command == "DetachRealtimeTransport"),
+            "{error}"
+        );
+        let reply = host.send_command(HostCommand::SaveState).unwrap();
+        let HostResponse::State { data } = reply else {
+            panic!("{reply:?}");
+        };
+        assert_eq!(&data[..4], &0.5f32.to_le_bytes());
+        for command in [HostCommand::StopProcessing, HostCommand::UnloadPlugin] {
+            let reply = host.send_command(command).unwrap();
+            assert!(matches!(reply, HostResponse::Success { .. }), "{reply:?}");
+        }
+    }
+
+    #[test]
+    fn the_app_host_greets_first_and_loads_nothing_into_a_legacy_helper() {
+        let dir = tempfile::tempdir().unwrap();
+        let helper = dir.path().join("legacy-helper");
+        std::os::unix::fs::symlink(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/legacy_helper.sh"),
+            &helper,
+        )
+        .unwrap();
+        let pool = PluginPool::default().with_helper(helper).for_offline();
+        pool.set_enabled(true);
+        let worker = pool.load(None, &spec(0.5, 0), 48_000.0).unwrap();
+        assert!(worker.save_state().is_err());
+        assert!(!worker.alive());
+        assert!(!worker.error().is_empty());
+        let sent = std::fs::read_to_string(dir.path().join("legacy-helper.log")).unwrap();
+        let sent: Vec<&str> = sent.lines().collect();
+        assert_eq!(
+            sent,
+            [hello(
+                PROCESS_ISOLATION_PROTOCOL_VERSION,
+                PROCESS_ISOLATION_REQUIRED_CAPABILITIES
+            )]
+        );
+    }
+}

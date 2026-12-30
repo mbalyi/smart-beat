@@ -268,7 +268,8 @@ fn probe_vst3(helper: &Path, path: &Path, sample_rate: f64) -> Result<ScannedPlu
         .block_size(64)
         .with_process_isolation(true)
         .helper_path(helper)
-        .response_timeout(PROCESS_TIMEOUT)
+        // Also the deadline of the startup handshake, which waits for a cold launch.
+        .response_timeout(PROBE_TIMEOUT)
         .build()
         .map_err(|e| format!("The plugin helper cannot start: {e}"))?;
     let plugin = host
@@ -785,7 +786,7 @@ impl PluginWorker {
         // Commands queued during asynchronous initialization wait behind the
         // launch handshake, loading, state restoration and activation.
         let timeout = if self.loading() {
-            SLOW_TIMEOUT * 4 + Duration::from_secs(5)
+            SLOW_TIMEOUT * 5 + Duration::from_secs(5)
         } else {
             Duration::from_secs(25)
         };
@@ -1128,7 +1129,9 @@ impl Backend {
         sample_rate: f32,
     ) -> Result<Self, String> {
         let (file, audio) = SharedAudio::create()?;
-        let process = HelperProcess::new(helper)?;
+        // Launching a fresh helper may initialize AppKit/CoreAudio before it can read
+        // its first request, especially under concurrent loads.
+        let process = HelperProcess::new(helper, SLOW_TIMEOUT)?;
         let mut backend = Self {
             process,
             audio,
@@ -1139,8 +1142,6 @@ impl Backend {
                 path: backend._file.path().to_path_buf(),
                 version: AUDIO_PROTOCOL_VERSION,
             }),
-            // Launching a fresh helper may initialize AppKit/CoreAudio before
-            // it can read its first request, especially under concurrent loads.
             SLOW_TIMEOUT,
         )?;
         expect_success(Ok(response), "plugin", "attach audio")?;
@@ -1220,7 +1221,9 @@ impl Backend {
     fn open_editor(&mut self) -> Result<(i32, i32), String> {
         match self.send(HostCommand::CreateGui, SLOW_TIMEOUT)? {
             HostResponse::GuiCreated { width, height } => Ok((width, height)),
-            HostResponse::Error { message } => Err(message),
+            HostResponse::Error { message } | HostResponse::UnsupportedCommand { message, .. } => {
+                Err(message)
+            }
             _ => Err("The editor cannot open".into()),
         }
     }
@@ -1250,7 +1253,11 @@ fn expect_success(
     use vst3_host::process_isolation::HostResponse;
     match response {
         Ok(HostResponse::Success { .. }) => Ok(()),
-        Ok(HostResponse::Error { message }) => Err(format!("{name} cannot {what}: {message}")),
+        Ok(
+            HostResponse::Error { message }
+            | HostResponse::TransientOverload { message, .. }
+            | HostResponse::UnsupportedCommand { message, .. },
+        ) => Err(format!("{name} cannot {what}: {message}")),
         Ok(_) => Err(format!("{name} cannot {what}")),
         Err(e) => Err(format!("{name} cannot {what}: {e}")),
     }
@@ -1275,6 +1282,84 @@ mod tests {
             helper_names(&dir.path().join("target/debug/deps"))[0],
             "vst3-host-helper"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_editor_says_why() {
+        use super::super::plugin_process::fake_helper;
+
+        let dir = tempfile::tempdir().unwrap();
+        let success = fake_helper::json(&HostResponse::Success {
+            message: "done".into(),
+        });
+        let loaded = fake_helper::json(&HostResponse::PluginInfo {
+            vendor: String::new(),
+            name: "Fake".into(),
+            version: String::new(),
+            category: String::new(),
+            uid: String::new(),
+            has_gui: true,
+            audio_inputs: 1,
+            audio_outputs: 1,
+            output_channels: 2,
+            has_midi_input: false,
+            has_midi_output: false,
+            compatibility: Vec::new(),
+        });
+        let refused = fake_helper::json(&HostResponse::UnsupportedCommand {
+            command: "CreateGui".into(),
+            message: "No editor windows here".into(),
+        });
+        let helper = fake_helper::write(
+            dir.path(),
+            &format!(
+                "*Hello*) echo '{}' ;;\n\
+                 *LoadPlugin*) echo '{loaded}' ;;\n\
+                 *CreateGui*) echo '{refused}' ;;\n\
+                 *) echo '{success}' ;;",
+                fake_helper::hello()
+            ),
+        );
+        let mut backend =
+            Backend::load(&helper, PluginFormat::Clap, "Fake.clap", &[], 48_000.0).unwrap();
+        assert_eq!(backend.open_editor().unwrap_err(), "No editor windows here");
+    }
+
+    /// A scan probes several helpers at once, so one can take seconds to start.
+    #[cfg(unix)]
+    #[test]
+    fn a_slow_starting_helper_is_still_probed() {
+        use super::super::plugin_process::fake_helper;
+
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = dir.path().join("Slow.vst3");
+        std::fs::create_dir(&bundle).unwrap();
+        let info = fake_helper::json(&HostResponse::PluginInfo {
+            vendor: "Vendor".into(),
+            name: "Slow".into(),
+            version: "1.0".into(),
+            category: "Fx".into(),
+            uid: "0".repeat(32),
+            has_gui: false,
+            audio_inputs: 1,
+            audio_outputs: 1,
+            output_channels: 2,
+            has_midi_input: false,
+            has_midi_output: false,
+            compatibility: Vec::new(),
+        });
+        let helper = fake_helper::write(
+            dir.path(),
+            &format!(
+                "*Hello*) sleep 3; echo '{}' ;;\n\
+                 *LoadPlugin*) echo '{info}' ;;\n\
+                 *) exit 0 ;;",
+                fake_helper::hello()
+            ),
+        );
+        let plugin = probe_vst3(&helper, &bundle, 48_000.0).unwrap();
+        assert_eq!(plugin.name, "Slow");
     }
 
     #[test]
