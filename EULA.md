@@ -84,17 +84,21 @@ agree, do not install or use the Software.
    off at any time in Help > Settings. Details: docs/analytics.md in the
    source repository.
 
-   When the Software fails with an unexpected error or crashes, it sends
-   one crash report, unless you have switched this off. Crash reports are
+   When the Software fails with an unexpected error or crashes, or an
+   action you started fails, it sends a crash report, unless you have
+   switched this off. Crash reports are
    on by default, and you can switch them off at any time in Help >
    Settings > Send crash reports; your choice is kept when the Software is
    updated, and nothing more is sent once it is off. A report holds only
    the kind of error, the program's own stack trace (names of the
    Software's own functions and its own file and line numbers), the
    version of the Software and your operating system family (macOS,
-   Windows or Linux). It never holds your songs, tabs, recordings, file
-   names, folder names, user name, the text of an error message or any
-   address or token, and the Software never records your screen, never
+   Windows or Linux). For an action that failed it also holds the name of
+   the action and the text of the error, from which names, file names,
+   folders, addresses and tokens are removed on your computer first. It
+   never holds your songs, tabs, recordings, file names, folder names,
+   user name or any address or token, and the Software never records your
+   screen, never
    makes screenshots and never records sessions. The reports are sent to
    Sentry (sentry.io), a service Licensor uses to receive them, in its
    European data region. Like any internet request, sending a report
@@ -102,6 +106,11 @@ agree, do not install or use the Software.
    not contain it. A version of the Software built without the Sentry
    addresses sends nothing. Details: docs/crash-reports.md in the source
    repository.
+
+   Help > Report a Bug sends what you write, and the details you choose to
+   attach, only when you press Send. It becomes a public issue on GitHub,
+   filed through a server operated by Licensor, so leave out anything
+   private. Details: docs/feedback.md in the source repository.
 
    Practice together never sends your tab or audio to Licensor. The host's
    computer sends the tab straight to the other computers (up to ten

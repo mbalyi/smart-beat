@@ -4,16 +4,23 @@
  * never sent by accident. It is pure (no Tauri, no SDK imports), and the Rust core applies the same
  * rules in `src-tauri/src/crash_scrub.rs`.
  *
+ * A failed command (#266) also keeps its area, kind and command name (fixed words), its cleaned
+ * message (`sanitize-message.ts`), the line of the core that made the error, and a fingerprint so
+ * that one bug is one issue.
+ *
  * Kept: the exception type, the stack frames (function name and location), the release (the app
  * version), the environment, the tag `os` and the SDK name and version. A location is an
  * app-relative path (`src/...`, `src-tauri/src/...`) or the file name of a built bundle
  * (`index-AbC123.js`), with line and column.
  *
- * Dropped: exception and event messages, user, IP address, request, breadcrumbs, contexts, extra,
+ * Dropped: every other exception message, event messages, user, IP address, request, breadcrumbs, contexts, extra,
  * every other tag, modules, attachments, local variables, and any URL, absolute path, user name,
  * e-mail address, IPv4 address or long token. A frame that is not valid is dropped, and an event
  * with no frame left is dropped.
  */
+
+import { ERROR_AREAS, ERROR_KINDS } from "@/lib/error-counters";
+import { sanitizeMessage } from "@/lib/sanitize-message";
 
 export type CrashOs = "macos" | "windows" | "linux";
 
@@ -40,9 +47,12 @@ export interface ScrubbedEvent {
   release: string;
   environment: string;
   server_name: "";
-  tags?: { os: CrashOs };
+  tags?: { os?: CrashOs; command?: string; area?: string; kind?: string };
+  fingerprint?: string[];
   sdk?: { name: string; version?: string; settings: { infer_ip: "never" } };
-  exception: { values: { type: string; stacktrace: { frames: ScrubbedFrame[] } }[] };
+  exception: {
+    values: { type: string; value?: string; stacktrace: { frames: ScrubbedFrame[] } }[];
+  };
 }
 
 /** A path inside this repository: the UI sources or the core sources. */
@@ -154,6 +164,46 @@ function scrubException(raw: unknown): ScrubbedEvent["exception"]["values"][numb
   return { type, stacktrace: { frames: kept } };
 }
 
+/** A command name of the core: fixed words of the program, never anything typed. */
+const COMMAND_NAME = /^[a-z][a-z0-9_]{0,63}$/;
+
+interface CommandTags {
+  command: string;
+  area: string;
+  kind: string;
+}
+
+/** The tags of a failed command, when all three are words the app knows. */
+function commandTags(event: Record<string, unknown>): CommandTags | null {
+  const { command, area, kind } = (event.tags ?? {}) as Record<string, unknown>;
+  return typeof command === "string" &&
+    COMMAND_NAME.test(command) &&
+    typeof area === "string" &&
+    (ERROR_AREAS as readonly string[]).includes(area) &&
+    typeof kind === "string" &&
+    (ERROR_KINDS as readonly string[]).includes(kind)
+    ? { command, area, kind }
+    : null;
+}
+
+/** The exception of a failed command: the UI frames, and the core's line on top. */
+function commandException(
+  event: Record<string, unknown>,
+  { command, area, kind }: CommandTags,
+): ScrubbedEvent["exception"]["values"][number] | null {
+  const raw = (event.exception as { values?: unknown[] } | undefined)?.values?.[0] as
+    { value?: unknown; stacktrace?: { frames?: unknown } | null } | undefined;
+  const sent = raw?.stacktrace?.frames;
+  const at = (event.extra as { coreLocation?: unknown } | undefined)?.coreLocation;
+  const core = at ? scrubFrame({ ...(at as object), function: command }) : null;
+  const frames = [...(Array.isArray(sent) ? sent : []).map(scrubFrame), core]
+    .filter((frame): frame is ScrubbedFrame => frame !== null)
+    .slice(-MAX_FRAMES);
+  if (frames.length === 0) return null;
+  const value = sanitizeMessage(raw?.value);
+  return { type: `${area}:${kind}`, ...(value ? { value } : {}), stacktrace: { frames } };
+}
+
 /**
  * Turns an SDK event into the allowed crash report, or `null` when nothing of it may be sent.
  * `sdk.settings.infer_ip: "never"` tells the server not to look up the sender's IP address.
@@ -163,9 +213,10 @@ export function scrubCrashEvent(input: unknown, context: CrashContext): Scrubbed
   const event = input as Record<string, unknown>;
   const rawExceptions = (event.exception as { values?: unknown } | undefined)?.values;
   if (!Array.isArray(rawExceptions)) return null;
-  const values = rawExceptions
-    .map(scrubException)
-    .filter((value): value is NonNullable<typeof value> => value !== null);
+  const command = commandTags(event);
+  const values = (
+    command ? [commandException(event, command)] : rawExceptions.map(scrubException)
+  ).filter((value): value is NonNullable<typeof value> => value !== null);
   if (values.length === 0) return null;
 
   const clean: ScrubbedEvent = {
@@ -183,6 +234,10 @@ export function scrubCrashEvent(input: unknown, context: CrashContext): Scrubbed
     clean.timestamp = event.timestamp;
   }
   if (context.os) clean.tags = { os: context.os };
+  if (command) {
+    clean.tags = { ...clean.tags, ...command };
+    clean.fingerprint = ["command-error", command.command, command.kind];
+  }
   const sdk = event.sdk as { name?: unknown; version?: unknown } | undefined;
   if (typeof sdk?.name === "string" && SDK_NAME.test(sdk.name)) {
     clean.sdk = { name: sdk.name, settings: { infer_ip: "never" } };

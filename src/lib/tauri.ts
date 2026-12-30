@@ -109,6 +109,7 @@ export type MenuAction =
   | "demo-song"
   | "whats-new"
   | "reset-tips"
+  | "report-bug"
   | "about";
 
 /** Mirrors `MENU_EVENT` in `src-tauri/src/menu.rs`. */
@@ -762,6 +763,45 @@ async function call<T>(command: string, args?: InvokeArgs): Promise<T> {
 }
 
 export const getAppInfo = () => call<AppInfo>("app_info");
+
+/** How the app was installed: `dmg`, `windows`, `appimage`, `linux-pkg` or `dev`. */
+export const getInstallerType = () => call<string>("installer_type");
+
+/** Mirrors `ReportKind` in `src-tauri/src/feedback.rs`. */
+export type ReportKind = "bug" | "idea" | "other";
+
+/** Mirrors `BugReport` in `src-tauri/src/feedback.rs` (#267). */
+export interface BugReport {
+  kind: ReportKind;
+  title: string;
+  description: string;
+  steps: string;
+  contact?: string;
+  diagnostics: {
+    version?: string;
+    os?: string;
+    arch?: string;
+    tauri?: string;
+    installer?: string;
+    audioEngine?: string;
+    errors?: string[];
+    sentryEventId?: string;
+  };
+}
+
+/** Mirrors `Submitted` in `src-tauri/src/feedback.rs`. */
+export type Submitted =
+  | { status: "sent"; url: string; number: number }
+  | { status: "rate-limited" }
+  | { status: "unavailable" };
+
+/** Sends the report the user reviewed to the feedback Worker (docs/feedback.md). */
+export const submitBugReport = (report: BugReport) =>
+  call<Submitted>("submit_bug_report", { report });
+
+/** Opens a prefilled "new issue" page in the browser. */
+export const openBugReportPage = (kind: ReportKind, title: string, body: string) =>
+  call<void>("open_bug_report_page", { kind, title, body });
 
 /** What the Settings dialog shows for crash reports (mirrors `CrashReportSettings` in the core). */
 export interface CrashReportSettings {

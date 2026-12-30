@@ -199,6 +199,7 @@ impl Dropbox {
 }
 
 /// The error for an answer that is not a success.
+#[track_caller]
 fn upload_error(reply: &transfer::Reply) -> CommandError {
     if reply.is_transient() {
         return reply.into_error("The file");
@@ -286,6 +287,7 @@ fn first_link(body: &[u8]) -> Option<(String, Option<String>)> {
 
 /// Dropbox answers a link it will not make (an account without that kind of link) with a 409 that
 /// the generic mapping reports as a network problem; for a share it is a refusal.
+#[track_caller]
 fn share_refused(error: CommandError) -> CommandError {
     if error.kind == ErrorKind::Network && error.message.contains("(409)") {
         CommandError::new(
@@ -297,6 +299,7 @@ fn share_refused(error: CommandError) -> CommandError {
     }
 }
 
+#[track_caller]
 fn status_error(status: u16, body: &[u8], what: &str) -> CommandError {
     if status == 409 {
         let text = String::from_utf8_lossy(body);

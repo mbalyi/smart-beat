@@ -18,6 +18,7 @@ export default defineConfig([
     // Own package with its own checks (`pnpm --dir analytics test`).
     "analytics",
     "signaling",
+    "feedback",
   ]),
   {
     files: ["**/*.{ts,tsx}"],

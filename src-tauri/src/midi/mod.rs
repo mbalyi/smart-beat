@@ -24,7 +24,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use crate::audio::lanes::TimelineClock;
 use crate::audio::{ArmedLive, AudioState};
-use crate::error::{CommandError, ErrorKind};
+use crate::error::{CommandError, ErrorKind, OrCommandError};
 use mapping::{DeviceSettings, DeviceStore, PadPreset, Routed, settings_for};
 use message::MidiMessage;
 
@@ -633,6 +633,7 @@ fn activity(device: &str, message: MidiMessage, routed: Routed) -> Activity {
     }
 }
 
+#[track_caller]
 fn midi_error(message: impl Into<String>) -> CommandError {
     CommandError::new(ErrorKind::InvalidSettings, message.into())
 }
@@ -650,7 +651,7 @@ pub fn midi_device_update<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, MidiState>,
 ) -> Result<Vec<DeviceView>, CommandError> {
-    settings.validate().map_err(midi_error)?;
+    settings.validate().or_kind(ErrorKind::InvalidSettings)?;
     let all = {
         let mut inner = state.inner.lock().unwrap();
         if let Some(existing) = inner.settings.iter_mut().find(|d| d.name == settings.name) {
@@ -667,7 +668,7 @@ pub fn midi_device_update<R: Runtime>(
         }
         inner.settings.clone()
     };
-    state.store.save(&all).map_err(midi_error)?;
+    state.store.save(&all).or_kind(ErrorKind::InvalidSettings)?;
     let views = state.views();
     let _ = app.emit("midi://devices", views.clone());
     Ok(views)
@@ -684,7 +685,7 @@ pub fn midi_device_forget(
         inner.settings.retain(|d| d.name != name);
         inner.settings.clone()
     };
-    state.store.save(&all).map_err(midi_error)?;
+    state.store.save(&all).or_kind(ErrorKind::InvalidSettings)?;
     Ok(state.views())
 }
 

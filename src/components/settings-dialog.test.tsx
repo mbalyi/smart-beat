@@ -93,7 +93,7 @@ describe("SettingsDialog", () => {
     expect(toggle).toHaveAccessibleDescription(/never records your screen/);
     expect(toggle).toHaveAccessibleDescription(/never makes screenshots/);
     expect(toggle).toHaveAccessibleDescription(/never records sessions/);
-    expect(toggle).toHaveAccessibleDescription(/error message is never sent/);
+    expect(toggle).toHaveAccessibleDescription(/names, file names and folders removed first/);
     expect(toggle).toHaveAccessibleDescription(/stops sending at once/);
     // Independent from the usage counters, which have no switch in this build.
     expect(

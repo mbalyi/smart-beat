@@ -198,6 +198,7 @@ import { SoundFontsDialog } from "@/components/audio/soundfonts-dialog";
 import { useDrumKits } from "@/hooks/use-drum-kits";
 import { useSoundFonts } from "@/hooks/use-soundfonts";
 import { errorText } from "@/lib/errors";
+import { reportableError } from "@/lib/feedback";
 import { cn } from "@/lib/utils";
 import { diagramFromNotes, recognizeChord } from "@/lib/score/chords";
 import {
@@ -1146,7 +1147,9 @@ export function ScoreWorkspace({
         onBarPosition: (position) => playhead.set(position),
         onSoundFontError,
         onError: (error) =>
-          toast.error("Something went wrong with the score", { description: errorText(error) }),
+          reportableError("Something went wrong with the score", {
+            description: errorText(error),
+          }),
         onActiveBeatsChange: setActiveBeats,
         onBeatClick: (target) => onBeatClick(target),
         onBeatDrag: (beat) => onBeatDrag(beat),
@@ -1165,7 +1168,7 @@ export function ScoreWorkspace({
         onLoopRestart: () => dispatchPractice({ type: "loop-completed" }),
         onEffectProblems: setEffectProblems,
         onEngineFault: () =>
-          toast.error("A sound stopped working", {
+          reportableError("A sound stopped working", {
             description:
               "Smart Beat switched all effects off so the song can go on. Remove the amp or cabinet you added last, or reopen the song.",
           }),

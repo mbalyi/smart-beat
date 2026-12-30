@@ -195,6 +195,7 @@ fn bearer(token: &str) -> String {
     format!("Bearer {token}")
 }
 
+#[track_caller]
 fn parse_error(e: impl std::fmt::Display) -> CommandError {
     CommandError::new(
         ErrorKind::Network,

@@ -14,6 +14,7 @@ mod dotenv;
 pub mod error;
 pub mod favourites;
 pub mod features;
+pub mod feedback;
 pub mod hotspot;
 pub mod lane_transcription;
 pub mod m4a;
@@ -279,6 +280,9 @@ pub fn setup<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             commands::set_usage_settings,
             commands::get_crash_report_settings,
             commands::set_crash_report_settings,
+            commands::installer_type,
+            feedback::submit_bug_report,
+            feedback::open_bug_report_page,
             audio::audio_load_soundfont,
             audio::audio_start,
             audio::audio_stop,

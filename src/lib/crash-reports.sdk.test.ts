@@ -108,6 +108,43 @@ describe("crash reports with the real SDK", () => {
     }
   });
 
+  it("sends a failed command with its tags, cleaned message and the core's line", async () => {
+    const { sent } = start();
+    const error = privateError();
+    error.name = "audio:audio";
+    error.message = "Cannot open “My Secret Song” at /Users/jane/Music/a.wav";
+    Sentry.captureException(error, {
+      tags: { command: "audio_start", area: "audio", kind: "audio" },
+      extra: { coreLocation: { filename: "src-tauri/src/audio/mod.rs", lineno: 76, colno: 5 } },
+    });
+    await Sentry.flush(1000);
+
+    expect(sent).toHaveLength(1);
+    const event = sent[0]![1][0]![1] as {
+      fingerprint: string[];
+      tags: Record<string, string>;
+      exception: { values: { type: string; value: string; stacktrace: { frames: unknown[] } }[] };
+    };
+    expect(event.tags).toEqual({
+      os: "macos",
+      command: "audio_start",
+      area: "audio",
+      kind: "audio",
+    });
+    expect(event.fingerprint).toEqual(["command-error", "audio_start", "audio"]);
+    expect(event.exception.values[0]).toMatchObject({
+      type: "audio:audio",
+      value: "Cannot open “<name>” at <path>.wav",
+    });
+    expect(event.exception.values[0]?.stacktrace.frames.at(-1)).toEqual({
+      filename: "src-tauri/src/audio/mod.rs",
+      function: "audio_start",
+      lineno: 76,
+      colno: 5,
+    });
+    expect(JSON.stringify(sent)).not.toMatch(/jane|Secret Song/i);
+  });
+
   it("sends nothing for an error with no frame of the app", async () => {
     const { sent } = start();
     const error = new Error("My Secret Song.gp5");

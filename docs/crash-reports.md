@@ -12,6 +12,17 @@ Errors only: one event per crash or unexpected error, reduced to this and nothin
 - the **stack frames**: function name, the app-relative file (`src/...`, `src-tauri/src/...`, or the name of the built script such as `index-AbC123.js`), line and column,
 - the **release** (the app version), the **environment** (`production` or `development`) and the **operating system** family (`macos`, `windows` or `linux`, in the tag `os`).
 
+### A failed action
+
+Most failures are not crashes: the core answers a command with an error and the app shows a message. Those are reported too, by the UI, to the UI's Sentry project, only while crash reports are on:
+
+- the **exception type** `<area>:<kind>`, the same fixed words as the usage counter (for example `audio:audio`),
+- the tags `area`, `kind` and `command` (the name of the command, a fixed word of the program),
+- the stack of the UI code that asked, and on top of it the **line of the core that made the error** (`src-tauri/src/...`, line and column). It is a constant of the program, so it is there in a stripped release build too,
+- the **error text, cleaned on your computer** ([`sanitize-message.ts`](../src/lib/sanitize-message.ts)). Quoted names (tabs, stems, tracks, files), file names, paths, URLs, e-mail and IP addresses, ids and long tokens are removed. A path inside Smart Beat's own folders is kept from that folder down, with only the folder and file names Smart Beat makes itself: `<app>/stems/<name>/index.json`. Text that still shows a user folder is not sent at all.
+
+One issue per command and kind (the fingerprint). The same failure is sent once per run, at most 10 per run, and something you stopped yourself is not a failure. Commands that only store the usage and crash report settings are never reported.
+
 Both halves of the app report, each to its own Sentry project: the UI (JavaScript, `@sentry/browser`) and the core (Rust, the `sentry` crate). The same rules apply to both, and each half scrubs the event on the device before it is handed to the network code.
 
 ## What is never sent
@@ -19,10 +30,10 @@ Both halves of the app report, each to its own Sentry project: the UI (JavaScrip
 - **No Session Replay, no video or screen capture, no screenshots.** None of these integrations is installed or configured, not even switched off or at a sample rate of 0. Smart Beat never records what you see or hear.
 - **No tracing or performance data, no logs, no profiling, no breadcrumbs, no attachments, no user-feedback widget.**
 - No songs, tab contents, notes, audio or stems, and no file names, folder names or paths (`/Users/jane/...`, `C:\Users\jane\...`).
-- No exception message and no event message (they can contain file names or typed text), no local variables.
+- No exception message and no event message (they can contain file names or typed text), except the cleaned error text of a failed action (above). No local variables.
 - No user name, e-mail address, IP address, host name, machine id, user id or install id. `sendDefaultPii` / `send_default_pii` is off and the server name is left empty.
 - No URLs and no tokens: `https://...?token=...`, `file:///...`, `tauri://localhost/...`, any run of 24 or more letters and digits, and IPv4 addresses are removed.
-- No request data, no contexts (device, browser, OS version), no extra data, no other tags, no module list.
+- No request data, no contexts (device, browser, OS version), no extra data, no other tags than those named above, no module list.
 
 A frame whose location cannot be reduced to the forms above is dropped, and an event that has no frame left is dropped completely. Whatever the scrubber does not know is dropped, not kept: it is an allow-list.
 

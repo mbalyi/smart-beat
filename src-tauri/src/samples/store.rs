@@ -56,6 +56,7 @@ pub struct SampleStore {
     lock: Mutex<()>,
 }
 
+#[track_caller]
 fn io_error(what: &str, e: &io::Error) -> CommandError {
     CommandError::new(ErrorKind::Io, format!("{what}: {e}"))
 }

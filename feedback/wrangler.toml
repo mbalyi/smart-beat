@@ -1,0 +1,25 @@
+name = "smart-beat-feedback"
+main = "src/index.ts"
+compatibility_date = "2026-10-01"
+workers_dev = true
+
+# One object counts the reports: per address over ten minutes, and in total per day. It keeps a
+# hash of the address for those ten minutes and nothing about the report.
+[[durable_objects.bindings]]
+name = "LIMITER"
+class_name = "Limiter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Limiter"]
+
+# A first, cheap stop for bursts from one address (the Worker works without it, as in the tests).
+[[ratelimits]]
+name = "REPORT_LIMIT"
+namespace_id = "1002"
+  [ratelimits.simple]
+  limit = 3
+  period = 60
+
+# Secrets (never in this file), set with `wrangler secret put` (docs/feedback.md):
+# GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_PRIVATE_KEY.

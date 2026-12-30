@@ -116,11 +116,12 @@ pub enum MenuAction {
     DemoSong,
     WhatsNew,
     ResetTips,
+    ReportBug,
     About,
 }
 
 impl MenuAction {
-    pub const ALL: [Self; 85] = [
+    pub const ALL: [Self; 86] = [
         Self::NewSong,
         Self::Open,
         Self::OpenCloud,
@@ -205,6 +206,7 @@ impl MenuAction {
         Self::DemoSong,
         Self::WhatsNew,
         Self::ResetTips,
+        Self::ReportBug,
         Self::About,
     ];
 
@@ -295,6 +297,7 @@ impl MenuAction {
             Self::DemoSong => "help.demo-song",
             Self::WhatsNew => "help.whats-new",
             Self::ResetTips => "help.reset-tips",
+            Self::ReportBug => "help.report-bug",
             Self::About => "help.about",
         }
     }
@@ -385,6 +388,7 @@ impl MenuAction {
             | Self::DemoSong
             | Self::WhatsNew
             | Self::ResetTips
+            | Self::ReportBug
             | Self::About => "Help",
         }
     }
@@ -476,6 +480,7 @@ impl MenuAction {
             Self::DemoSong => "Open Demo Song",
             Self::WhatsNew => "What's New",
             Self::ResetTips => "Reset Tips",
+            Self::ReportBug => "Report a Bug",
             Self::About => "About Smart Beat",
         }
     }
@@ -568,6 +573,7 @@ impl MenuAction {
             | Self::DemoSong
             | Self::WhatsNew
             | Self::ResetTips
+            | Self::ReportBug
             | Self::CloudSettings
             | Self::OpenCloud
             | Self::CloudLibrary
@@ -902,6 +908,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let demo_song = item(app, DemoSong)?;
     let whats_new = item(app, WhatsNew)?;
     let reset_tips = item(app, ResetTips)?;
+    let report_bug = item(app, ReportBug)?;
     let tours = SubmenuBuilder::new(app, "Tours")
         .item(&item(app, TourEditing)?)
         .item(&item(app, TourSpeedTrainer)?)
@@ -1096,6 +1103,8 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             .item(&cloud_settings)
             .item(&licenses)
             .item(&updates)
+            .separator()
+            .item(&report_bug)
     } else {
         SubmenuBuilder::new(app, "Help")
             .item(&tour)
@@ -1110,6 +1119,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             .item(&licenses)
             .item(&updates)
             .separator()
+            .item(&report_bug)
             .item(&about)
     }
     .build()?;
@@ -1658,6 +1668,12 @@ mod tests {
                 "help.reset-tips",
                 "Reset Tips",
                 "reset-tips",
+            ),
+            (
+                MenuAction::ReportBug,
+                "help.report-bug",
+                "Report a Bug",
+                "report-bug",
             ),
         ];
         for (action, id, label, event) in cases {

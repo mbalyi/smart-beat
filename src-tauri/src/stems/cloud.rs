@@ -57,11 +57,13 @@ pub struct CloudOpenRequest {
     pub item: String,
 }
 
+#[track_caller]
 fn io(message: impl Into<String>) -> CommandError {
     CommandError::new(ErrorKind::Io, message)
 }
 
 /// A stopped transfer is reported the way a stopped file save is, so the page treats both alike.
+#[track_caller]
 fn stop_as_stopped(error: CommandError) -> CommandError {
     if error.message == STOPPED {
         CommandError::new(ErrorKind::Audio, STOPPED)

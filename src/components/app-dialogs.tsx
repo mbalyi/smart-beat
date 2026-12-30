@@ -1,5 +1,6 @@
 import { AboutDialog } from "@/components/about-dialog";
 import { LicensesDialog } from "@/components/licenses-dialog";
+import { ReportBugDialog } from "@/components/report-bug-dialog";
 import { SettingsDialog, type SettingsSection } from "@/components/settings-dialog";
 import { ShortcutsDialog } from "@/components/shortcuts-dialog";
 import { WhatsNewDialog } from "@/components/whats-new-dialog";
@@ -10,6 +11,7 @@ import type { DroppedRecording } from "@/components/audio/audio-transcription-di
 import { RecordModelsDialog } from "@/components/ai/record-models-dialog";
 import { StemDialog, type DroppedSong } from "@/components/stems/stem-dialog";
 import { StemModelsDialog } from "@/components/stems/stem-models-dialog";
+import type { ReportPrefill } from "@/lib/feedback";
 import type { StemSong } from "@/lib/tauri";
 
 export type AppDialog =
@@ -19,6 +21,7 @@ export type AppDialog =
   | "settings"
   | "audio-transcription"
   | "whats-new"
+  | "report-bug"
   | "stem-separation"
   | "record-models"
   | "stem-models";
@@ -43,6 +46,7 @@ export function AppDialogs({
   whatsNew,
   onShowTour,
   settingsSection = null,
+  reportPrefill,
 }: {
   open: AppDialog | null;
   onOpenChange: (dialog: AppDialog | null) => void;
@@ -65,6 +69,8 @@ export function AppDialogs({
   onShowTour: (tour: TourId) => void;
   /** The Settings section to open on (Help › Cloud Storage Settings…). */
   settingsSection?: SettingsSection | null;
+  /** What Report a bug starts with (an error toast's "Report this problem"). */
+  reportPrefill?: ReportPrefill;
 }) {
   const restoreFocus = (event: Event) => {
     if (returnFocusTo?.isConnected) {
@@ -84,6 +90,7 @@ export function AppDialogs({
       <AboutDialog {...props("about")} />
       <ShortcutsDialog {...props("shortcuts")} />
       <LicensesDialog {...props("licenses")} />
+      <ReportBugDialog {...props("report-bug")} prefill={reportPrefill} />
       <SettingsDialog {...props("settings")} section={settingsSection} />
       <WhatsNewDialog
         {...props("whats-new")}

@@ -55,6 +55,13 @@ pub fn app_info<R: Runtime>(app: AppHandle<R>) -> AppInfo {
     AppInfo::from_package(app.package_info())
 }
 
+/// How the app was installed (`dmg`, `windows`, `appimage`, `linux-pkg` or `dev`), for a bug
+/// report.
+#[tauri::command]
+pub fn installer_type() -> String {
+    crate::telemetry::installer()
+}
+
 /// Menu shortcuts for the current platform, for the Keyboard Shortcuts dialog.
 #[tauri::command]
 pub fn menu_shortcuts() -> Vec<Shortcut> {
