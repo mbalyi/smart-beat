@@ -4,7 +4,7 @@ compatibility_date = "2026-10-01"
 workers_dev = true
 
 # One object counts the reports: per address over ten minutes, and in total per day. It keeps a
-# hash of the address for those ten minutes and nothing about the report.
+# hash of the address for at most twenty minutes and nothing about the report.
 [[durable_objects.bindings]]
 name = "LIMITER"
 class_name = "Limiter"

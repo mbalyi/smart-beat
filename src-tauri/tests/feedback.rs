@@ -6,6 +6,8 @@ use std::thread::JoinHandle;
 
 use serde_json::Value;
 use smart_beat_lib::feedback::{BugReport, Diagnostics, Feedback, ReportKind, Submitted};
+use tauri::Manager;
+use tauri::test::{mock_builder, mock_context, noop_assets};
 
 fn report() -> BugReport {
     BugReport {
@@ -117,4 +119,14 @@ fn a_worker_that_cannot_be_reached_is_unavailable() {
         Feedback::new(Some(&url)).submit(&report()).unwrap(),
         Submitted::Unavailable
     );
+}
+
+/// `submit_bug_report` takes this state: without it every report fails before it is sent.
+#[test]
+fn the_app_holds_the_state_the_send_command_takes() {
+    let app = smart_beat_lib::setup(mock_builder())
+        .build(mock_context(noop_assets()))
+        .expect("failed to build app");
+
+    assert!(app.try_state::<Feedback>().is_some());
 }

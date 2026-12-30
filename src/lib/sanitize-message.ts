@@ -12,7 +12,7 @@ export const MAX_MESSAGE = 300;
 
 /** Extensions that say what a file is. The extension is kept, the name never. */
 const USER_FILES =
-  "gp|gp3|gp4|gp5|gpx|mid|midi|musicxml|xml|mxl|mscz|mscx|tex|alphatex|capx|cap|sbstems|wav|mp3|flac|ogg|aiff|aif|m4a|mp4|pdf|nam|sf2|sf3|vst3|clap|component|png|jpg|jpeg|webp|zip|txt";
+  "gp|gp3|gp4|gp5|gpx|atex|sfz|mid|midi|musicxml|xml|mxl|mscz|mscx|tex|alphatex|capx|cap|sbstems|wav|mp3|flac|ogg|aiff|aif|m4a|mp4|pdf|nam|sf2|sf3|vst3|clap|component|png|jpg|jpeg|webp|zip|txt";
 /** Also kept after a path: the app's own kinds of file. */
 const ANY_FILE = `${USER_FILES}|json|onnx|gguf|bin|part|tmp|dll|so|dylib|exe|log`;
 
@@ -108,38 +108,65 @@ function replacePaths(text: string): string {
   return out + text.slice(from);
 }
 
+/** What an earlier pass left between quotes: the scrubber cleans a second time. */
+const CLEANED = /^(?:<name>|<path>(?:\.\w+)?|<app>(?:\/(?:<name>(?:\.\w+)?|[\w.-]+))*)$/;
+
+/**
+ * “…” pairs by depth, as a name may have quotes of its own and a message may name two things. A
+ * line whose quotes do not pair up goes from the first to the last.
+ */
+function replaceCurly(line: string, quoted: (content: string) => string): string {
+  const all = () => line.replace(/“(.*)”/, (_, content: string) => `“${quoted(content)}”`);
+  let depth = 0;
+  let start = 0;
+  let from = 0;
+  let out = "";
+  for (const mark of line.matchAll(/[“”]/g)) {
+    if (mark[0] === "“") {
+      if (depth++ === 0) start = mark.index;
+    } else if (depth === 0) {
+      return all();
+    } else if (--depth === 0) {
+      out += `${line.slice(from, start)}“${quoted(line.slice(start + 1, mark.index))}”`;
+      from = mark.index + 1;
+    }
+  }
+  return depth === 0 ? out + line.slice(from) : all();
+}
+
 /** A quoted part is a name (or a path): names are never sent. */
 function replaceQuoted(text: string): string {
-  const quoted = (content: string) =>
-    /^(?:[A-Za-z]:[\\/]|\\\\|~[\\/]|\/)/.test(content) ? safePath(content) : "<name>";
-  return text
-    .replace(/“([^”\n]*)”/g, (_, content: string) => `“${quoted(content)}”`)
-    .replace(/"([^"\n]*)"/g, (_, content: string) => `"${quoted(content)}"`)
-    .replace(/`([^`\n]*)`/g, (_, content: string) => `\`${quoted(content)}\``)
-    .replace(/‘(.*?)’(?![\p{L}\p{N}])/gu, (_, content: string) => `‘${quoted(content)}’`)
-    .replace(
-      /(?<![\p{L}\p{N}])'(?=\S)(.*?\S)'(?![\p{L}\p{N}])/gu,
-      (_, content: string) => `'${quoted(content)}'`,
-    );
+  const quoted = (content: string) => {
+    if (CLEANED.test(content)) return content;
+    return /^(?:[A-Za-z]:[\\/]|\\\\|~[\\/]|\/)/.test(content) ? safePath(content) : "<name>";
+  };
+  return (
+    text
+      .replace(/^.*$/gm, (line) => replaceCurly(line, quoted))
+      // \" inside is part of the value (serde writes strings that way).
+      .replace(/"((?:\\.|[^"\\\n])*)"/g, (_, content: string) => `"${quoted(content)}"`)
+      .replace(/`([^`\n]*)`/g, (_, content: string) => `\`${quoted(content)}\``)
+      .replace(/‘(.*?)’(?![\p{L}\p{N}])/gu, (_, content: string) => `‘${quoted(content)}’`)
+      .replace(
+        /(?<![\p{L}\p{N}])'(?=\S)(.*?\S)'(?![\p{L}\p{N}])/gu,
+        (_, content: string) => `'${quoted(content)}'`,
+      )
+  );
 }
 
 /**
- * A file name without quotes or folder: where it begins cannot be known (names have spaces), so
- * the whole clause up to the extension goes.
+ * A file name without quotes or folder: where it begins cannot be known (names have spaces and
+ * brackets), so the whole clause goes, up to its last extension.
  */
 function replaceBareFiles(text: string): string {
-  const file = new RegExp(`(?<![^\\s(\\[=])[^\\s<>"“”()]*\\.(${USER_FILES})(?![\\w-])`, "i");
+  // Not after a placeholder: `<path>.gp5` was already cleaned.
+  const file = new RegExp(`(?<!<(?:path|name|file)>)\\.(${USER_FILES})(?![\\w-])`, "gi");
   return text
     .split(/(: |; )/)
     .map((clause) => {
-      let rest = clause;
-      let done = "";
-      for (let found = file.exec(rest); found; found = file.exec(rest)) {
-        if (APP_NAMES.has(found[0].toLowerCase())) break;
-        done = `<file>.${found[1]!.toLowerCase()}`;
-        rest = rest.slice(found.index + found[0].length);
-      }
-      return done + rest;
+      const last = [...clause.matchAll(file)].at(-1);
+      if (!last) return clause;
+      return `<file>.${last[1]!.toLowerCase()}${clause.slice(last.index + last[0].length)}`;
     })
     .join("");
 }

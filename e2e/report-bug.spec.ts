@@ -7,6 +7,9 @@ import { emitMenuAction, expect, expectNoA11yViolations, test } from "./fixtures
 async function openFromHelp(app: Page) {
   await app.getByRole("button", { name: "Help" }).click();
   await app.getByRole("menuitem", { name: "Report a Bug" }).click();
+  // A menu that is still fading out hands the focus back to Help, and the tooltip that opens
+  // there takes the next Escape.
+  await expect(app.locator('[data-slot="dropdown-menu-content"]')).toHaveCount(0);
   return app.getByRole("dialog", { name: "Report a bug" });
 }
 
@@ -42,6 +45,8 @@ test.describe("Report a bug", () => {
     await emitMenuAction(app, "report-bug");
     const dialog = await describeProblem(app);
     await dialog.getByRole("button", { name: "Send" }).click();
+    // Seen without scrolling for it.
+    await expect(dialog.getByRole("button", { name: "Open in browser" })).toBeInViewport();
     await dialog.getByRole("button", { name: "Open in browser" }).click();
     await expect
       .poll(() => app.evaluate(() => window.__bugReportPages?.[0]?.body ?? ""))
@@ -50,11 +55,16 @@ test.describe("Report a bug", () => {
 
   test("Escape asks before it throws away a typed report", async ({ app }) => {
     const dialog = await openFromHelp(app);
-    await dialog.getByLabel("Title").fill("Half a report");
+    const title = dialog.getByLabel("Title");
+    await title.fill("Half a report");
     await app.keyboard.press("Escape");
     const ask = app.getByRole("alertdialog", { name: "Discard your report?" });
-    await ask.getByRole("button", { name: "Keep writing" }).click();
-    await expect(dialog.getByLabel("Title")).toHaveValue("Half a report");
+    await expect(ask.getByRole("button", { name: "Keep writing" })).toBeFocused();
+    await app.keyboard.press("Enter");
+    // Until the question has faded out it still takes the next Escape.
+    await expect(ask).toHaveCount(0);
+    await expect(title).toBeFocused();
+    await expect(title).toHaveValue("Half a report");
     await app.keyboard.press("Escape");
     await ask.getByRole("button", { name: "Discard" }).click();
     await expect(app.getByRole("dialog")).toHaveCount(0);
@@ -72,6 +82,17 @@ test.describe("Report a bug", () => {
       await expectNoA11yViolations(app, { popup: '[role="dialog"]' });
     });
   }
+
+  test("shows a failure in the smallest window", async ({ app }) => {
+    await app.setViewportSize({ width: 480, height: 360 });
+    await app.evaluate(() => {
+      window.__bugReportAnswer = { status: "unavailable" };
+    });
+    await emitMenuAction(app, "report-bug");
+    const dialog = await describeProblem(app);
+    await dialog.getByRole("button", { name: "Send" }).click();
+    await expect(dialog.getByRole("button", { name: "Open in browser" })).toBeInViewport();
+  });
 
   for (const viewport of [
     { width: 375, height: 812 },

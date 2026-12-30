@@ -71,6 +71,7 @@ pub fn setup<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         .manage(practice_signal::SignalState::default())
         .manage(stems::StemsRun::default())
         .manage(stems::umx_model::DownloadRun::default())
+        .manage(feedback::Feedback::new(feedback::ENDPOINT))
         .setup(|app| {
             if app.try_state::<mixer::MixerStore>().is_none() {
                 let dir = app.path().app_data_dir()?.join(MIXER_DIR);

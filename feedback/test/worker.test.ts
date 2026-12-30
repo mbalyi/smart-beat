@@ -1,7 +1,9 @@
 import { generateKeyPairSync, verify } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import worker, { Limiter, MAX_BODY_BYTES, type Env } from "../src/index";
+import * as entry from "../src/index";
+import worker, { bucket, Limiter, type Env } from "../src/index";
 import { PER_ADDRESS, PER_DAY, WINDOW_MS } from "../src/limiter";
+import { MAX_BODY_BYTES } from "../src/report";
 import { report } from "./fixture";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", {
@@ -65,7 +67,7 @@ const post = (body: unknown = report(), address = "203.0.113.7") =>
     new Request("https://x.test/v1/report", {
       method: "POST",
       body: typeof body === "string" ? body : JSON.stringify(body),
-      headers: { "cf-connecting-ip": address },
+      headers: { "cf-connecting-ip": address, "content-type": "application/json" },
     }),
     env,
   );
@@ -160,6 +162,60 @@ describe("POST /v1/report", () => {
     const response = await post();
     expect(response.status).toBe(502);
     expect(await response.text()).toBe('{"error":"github"}');
+  });
+
+  it("counts an IPv6 connection once, whichever of its addresses sends", async () => {
+    for (let i = 0; i < PER_ADDRESS; i += 1) {
+      expect((await post(report(), `2001:db8:1:2::${i + 1}`)).status).toBe(201);
+    }
+    expect((await post(report(), "2001:db8:1:2:ffff:ffff:ffff:ffff")).status).toBe(429);
+    expect((await post(report(), "2001:db8:1:3::1")).status).toBe(201);
+    expect(bucket("2001:0DB8::1")).toBe(bucket("2001:db8:0:0:1::"));
+    expect(bucket("::ffff:203.0.113.7")).toBe("::ffff:203.0.113.7");
+  });
+
+  it.each<[string, Record<string, string>]>([
+    ["a page of another site", { "content-type": "application/json", origin: "https://x.test" }],
+    ["a form or a plain text post", { "content-type": "text/plain" }],
+  ])("takes nothing from %s", async (_, headers) => {
+    const response = await worker.fetch(
+      new Request("https://x.test/v1/report", {
+        method: "POST",
+        body: JSON.stringify(report()),
+        headers,
+      }),
+      env,
+    );
+    expect(response.status).toBe(403);
+    expect(github).not.toHaveBeenCalled();
+  });
+
+  it("stops reading a body of unknown length at the limit", async () => {
+    let sent = 0;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent += 1;
+        controller.enqueue(new Uint8Array(1024));
+      },
+    });
+    const response = await worker.fetch(
+      new Request("https://x.test/v1/report", {
+        method: "POST",
+        body: endless,
+        headers: { "content-type": "application/json" },
+        duplex: "half",
+      } as RequestInit),
+      env,
+    );
+    expect(response.status).toBe(413);
+    expect(sent).toBeLessThan(MAX_BODY_BYTES / 1024 + 5);
+  });
+
+  // The runtime refuses to start a Worker whose entry module exports anything but handlers.
+  it("exports only handlers and classes from its entry", () => {
+    for (const [name, value] of Object.entries(entry)) {
+      if (name !== "default") expect(typeof value, name).toBe("function");
+    }
   });
 
   it("knows only its one route", async () => {

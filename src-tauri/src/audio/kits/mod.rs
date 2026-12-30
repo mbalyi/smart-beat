@@ -523,7 +523,7 @@ impl KitLibrary {
             }
             let meta = std::fs::metadata(&region.sample).map_err(|_| {
                 format!(
-                    "A sample of the kit is missing: {}",
+                    "A sample of the kit is missing: “{}”",
                     region.sample.display()
                 )
             })?;

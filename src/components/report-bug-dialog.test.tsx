@@ -95,12 +95,19 @@ describe("Report a bug", () => {
     );
   });
 
-  it("asks to try later after too many reports", async () => {
-    const { user } = render({ status: "rate-limited" });
+  it("offers the browser after too many reports", async () => {
+    const { user, calls } = render({ status: "rate-limited" });
     await describeProblem(user);
     await user.click(screen.getByRole("button", { name: "Send" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("try again later");
-    expect(screen.queryByRole("button", { name: "Open in browser" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try again later");
+    await user.click(screen.getByRole("button", { name: "Open in browser" }));
+    await waitFor(() =>
+      expect(calls.find((call) => call.cmd === "open_bug_report_page")?.args).toMatchObject({
+        kind: "bug",
+        title: "No sound after unplugging",
+        body: expect.stringContaining("### What happened"),
+      }),
+    );
   });
 
   it("closes at once when nothing was typed", async () => {
@@ -114,7 +121,11 @@ describe("Report a bug", () => {
     await user.type(screen.getByLabelText("Title"), "Half a report");
     await user.keyboard("{Escape}");
     const ask = screen.getByRole("alertdialog", { name: "Discard your report?" });
-    await user.click(within(ask).getByRole("button", { name: "Keep writing" }));
+    const keep = within(ask).getByRole("button", { name: "Keep writing" });
+    // The keyboard is in the question, not still in the form behind it.
+    await waitFor(() => expect(keep).toHaveFocus());
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getByLabelText("Title")).toHaveFocus());
     expect(onOpenChange).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Title")).toHaveValue("Half a report");
 
@@ -133,5 +144,47 @@ describe("Report a bug", () => {
       />,
     );
     expect(screen.getByLabelText("Title")).toHaveValue("A sound stopped working");
+  });
+
+  it("closes without asking when only an error message filled it in", async () => {
+    mockTauri();
+    const onOpenChange = vi.fn();
+    const { user } = renderWithProviders(
+      <ReportBugDialog
+        open
+        onOpenChange={onOpenChange}
+        prefill={{ title: "A sound stopped working" }}
+      />,
+    );
+    await user.keyboard("{Escape}");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("moves the keyboard to each new step and to a failure", async () => {
+    const { user } = render({ status: "unavailable" });
+    await describeProblem(user);
+    expect(screen.getByRole("heading", { name: "Report a bug" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    const alert = await screen.findByRole("alert");
+    await waitFor(() => expect(alert.parentElement).toHaveFocus());
+  });
+
+  it("stays while the report is on its way", async () => {
+    let answer: (value: Submitted) => void = () => {};
+    mockTauri({
+      installer_type: () => "dmg",
+      submit_bug_report: () => new Promise<Submitted>((resolve) => (answer = resolve)),
+    });
+    const onOpenChange = vi.fn();
+    const { user } = renderWithProviders(<ReportBugDialog open onOpenChange={onOpenChange} />);
+    await describeProblem(user);
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    answer({ status: "sent", url: ISSUE, number: 300 });
+    expect(await screen.findByRole("link", { name: "View the issue" })).toBeInTheDocument();
   });
 });

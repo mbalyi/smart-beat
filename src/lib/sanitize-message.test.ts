@@ -64,6 +64,29 @@ describe("sanitizeMessage", () => {
     expect(sanitizeMessage("Jane Song.wav and Jane Other.wav differ")).toBe("<file>.wav differ");
   });
 
+  it.each([
+    "Anna Secret Song (final).gp5 is not a valid tab file.",
+    "Anna's Secret Song.atex is not a valid tab file.",
+    "“David Bowie - “Heroes” Anna cover (live).gp5” could not be found.",
+    "“The “Blue” Sessions for Anna” is not available right now.",
+    "A sample of the kit is missing: “/Users/jane/Kits/My “Big” Room/Anna Snare.aif”",
+    "“/Users/jane/Kits/Jane; Anna Smith/kit.sfz” cannot be read: Permission denied (os error 13)",
+    "“/Users/jane/Kits/Live.wav kit by Anna Smith.sfz” is too large",
+    'invalid type: string "Anna \\"The Voice\\" Smith", expected u64',
+  ])("removes the whole of a name with unusual characters: %s", (message) => {
+    const clean = sanitizeMessage(message);
+    expect(clean).not.toMatch(/Anna|Jane|Smith|Secret|Voice|Sessions|cover|Room/);
+    expect(sanitizeMessage(clean)).toBe(clean);
+  });
+
+  it("keeps the words between two quoted names", () => {
+    expect(sanitizeMessage("“Jane” is not in “Bob”.")).toBe("“<name>” is not in “<name>”.");
+  });
+
+  it("removes a bare file name that has angle brackets", () => {
+    expect(sanitizeMessage("Anna <live>.gp5 is not a valid tab file.")).not.toMatch(/Anna|live/);
+  });
+
   it("removes relative paths, addresses, ids and tokens", () => {
     expect(sanitizeMessage("no entry for Jane/Demos/take1")).toBe("no entry for <path>");
     expect(sanitizeMessage("see https://example.com/jane?token=abc now")).toBe("see <url> now");

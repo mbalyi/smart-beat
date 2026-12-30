@@ -1,6 +1,9 @@
 // What a report may hold and how it becomes an issue. The limits match `src-tauri/src/feedback.rs`
 // and the dialog (`src/lib/feedback.ts`).
 
+/** Far above the longest report the limits allow. */
+export const MAX_BODY_BYTES = 40_000;
+
 export const LIMITS = {
   minTitle: 5,
   maxTitle: 120,
@@ -41,10 +44,14 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 /** The text without control characters (new lines and tabs stay), trimmed. */
 function clean(value: unknown): string | null {
   if (typeof value !== "string") return null;
-  return value
-    .replace(/\r\n?/g, "\n")
-    .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "")
-    .trim();
+  return (
+    value
+      .replace(/\r\n?/g, "\n")
+      .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "")
+      // Controls that turn text around, so it reads as something else.
+      .replace(/[\u202a-\u202e\u2066-\u2069]/g, "")
+      .trim()
+  );
 }
 
 function within(value: unknown, min: number, max: number): string | null {
@@ -81,6 +88,8 @@ export function parseReport(body: unknown): Report | null {
   const steps = within(body.steps ?? "", 0, LIMITS.maxText);
   const rows = details(body.diagnostics ?? {});
   if (!kind || title === null || description === null || steps === null || !rows) return null;
+  // Invisible characters alone are not a report.
+  if (![title, description].every((text) => text.replace(/[\p{Cf}\s]/gu, ""))) return null;
   let contact: string | undefined;
   if (body.contact !== undefined) {
     const found = within(body.contact, 3, LIMITS.maxContact);

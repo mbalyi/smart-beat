@@ -1,5 +1,5 @@
 import { ArrowRightIcon, ExternalLinkIcon, SendIcon } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import splashLeft from "@/assets/whats-new/splash-bottom-left.webp";
 import splashRight from "@/assets/whats-new/splash-bottom-right.webp";
@@ -8,6 +8,7 @@ import type { AppDialogProps } from "@/components/app-dialogs";
 import { ExternalLink } from "@/components/external-link";
 import {
   AlertDialog,
+  AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -56,12 +57,12 @@ function ReportArt() {
       <img
         src={splashLeft}
         alt=""
-        className="absolute bottom-0 left-0 w-[38%] opacity-30 dark:opacity-60"
+        className="absolute bottom-0 left-0 w-[38%] opacity-20 dark:opacity-40"
       />
       <img
         src={splashRight}
         alt=""
-        className="absolute right-0 bottom-0 w-[26%] opacity-30 dark:opacity-60"
+        className="absolute right-0 bottom-0 w-[26%] opacity-20 dark:opacity-40"
       />
     </div>
   );
@@ -85,7 +86,7 @@ function Field({
       </label>
       {children(id, hintId)}
       {hint && (
-        <p id={hintId} className="text-xs text-muted-foreground">
+        <p id={hintId} className="w-fit rounded bg-popover text-xs text-muted-foreground">
           {hint}
         </p>
       )}
@@ -97,23 +98,46 @@ function Field({
 function ReportFlow({
   prefill,
   onDirtyChange,
+  onSendingChange,
   onClose,
 }: {
   prefill: ReportPrefill;
   /** Whether closing now would lose something the user typed. */
   onDirtyChange: (dirty: boolean) => void;
+  /** While a report is on its way the dialog stays: it can no longer be taken back. */
+  onSendingChange: (sending: boolean) => void;
   onClose: () => void;
 }) {
   const [step, setStep] = useState(0);
-  const [draft, setDraft] = useState<ReportDraft>({ ...EMPTY_DRAFT, ...prefill });
+  const [start] = useState<ReportDraft>(() => ({ ...EMPTY_DRAFT, ...prefill }));
+  const [draft, setDraft] = useState(start);
   const [items, setItems] = useState<DiagnosticItem[] | null>(null);
   const [removed, setRemoved] = useState<ReadonlySet<DiagnosticKey>>(new Set());
   const [sending, setSending] = useState(false);
   const [outcome, setOutcome] = useState<Submitted | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const dirty = hasText(draft) && outcome?.status !== "sent";
+  // What an error message filled in was not typed, so it is not lost by closing.
+  const typed = (["title", "description", "steps", "contact"] as const).some(
+    (key) => draft[key] !== start[key],
+  );
+  const dirty = typed && hasText(draft) && outcome?.status !== "sent";
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
+  useEffect(() => onSendingChange(sending), [sending, onSendingChange]);
+
+  // A new step takes the keyboard to its title, not to whichever button is now under it.
+  const title = useRef<HTMLHeadingElement>(null);
+  const shownStep = useRef(step);
+  useEffect(() => {
+    if (shownStep.current === step) return;
+    shownStep.current = step;
+    title.current?.focus();
+  }, [step]);
+
+  // A failure may be far below what is in view: taking the focus there also scrolls to it.
+  const failed = outcome !== null && outcome.status !== "sent";
+  const failure = useRef<HTMLDivElement>(null);
+  useEffect(() => failure.current?.focus(), [outcome, error]);
 
   useEffect(() => {
     let current = true;
@@ -157,11 +181,14 @@ function ReportFlow({
     <div className="relative isolate flex min-h-0 flex-1 flex-col">
       <ReportArt />
       <DialogHeader className="px-6 pt-4 md:px-9">
-        <DialogStepper labels={STEPS} current={step} />
-        <DialogTitle className="text-2xl font-bold">
+        {/* The smallest window (480x360) needs the height for the form. */}
+        <div className="[@media(max-height:32rem)]:hidden">
+          <DialogStepper labels={STEPS} current={step} />
+        </div>
+        <DialogTitle ref={title} tabIndex={-1} className="text-2xl font-bold outline-none">
           {step === 2 ? "Thank you" : "Report a bug"}
         </DialogTitle>
-        <DialogDescription>
+        <DialogDescription className="[@media(max-height:32rem)]:sr-only">
           {step === 0 && "Tell us what went wrong or what you would like. No account is needed."}
           {step === 1 &&
             "Check what will be sent. Nothing leaves your computer before you press Send."}
@@ -169,7 +196,7 @@ function ReportFlow({
         </DialogDescription>
       </DialogHeader>
 
-      <DialogBody className="gap-3 px-6 pb-3 md:px-9">
+      <DialogBody key={step} className="gap-3 px-6 pb-3 md:px-9">
         {step === 0 && (
           <>
             <p className="rounded-xl border bg-card p-3 text-sm">
@@ -303,7 +330,7 @@ function ReportFlow({
         )}
 
         {step === 2 && outcome?.status === "sent" && (
-          <p className="rounded-xl border bg-card p-4">
+          <p role="status" className="rounded-xl border bg-card p-4">
             Filed as issue number {outcome.number}.{" "}
             <ExternalLink href={outcome.url} className="font-semibold underline">
               View the issue
@@ -311,25 +338,32 @@ function ReportFlow({
           </p>
         )}
 
-        {step === 1 && outcome && outcome.status !== "sent" && (
-          <div role="alert" className="flex flex-col gap-2 rounded-xl border bg-card p-3">
-            <p>
-              {outcome.status === "rate-limited"
-                ? "Too many reports were sent. Please try again later."
-                : "The report could not be sent from the app. You can open it in your browser instead (a GitHub account is needed)."}
-            </p>
-            {outcome.status === "unavailable" && (
-              <Button variant="outline" className="self-start" onClick={() => void openInBrowser()}>
-                <ExternalLinkIcon aria-hidden="true" />
-                Open in browser
-              </Button>
+        {((step === 1 && failed) || error) && (
+          <div ref={failure} tabIndex={-1} className="flex flex-col gap-2 outline-none">
+            {step === 1 && failed && (
+              <div role="alert" className="flex flex-col gap-2 rounded-xl border bg-card p-3">
+                <p>
+                  {outcome.status === "rate-limited"
+                    ? "Too many reports were sent from the app. Try again later, or open this one in your browser instead"
+                    : "The report could not be sent from the app. You can open it in your browser instead"}{" "}
+                  (a GitHub account is needed).
+                </p>
+                <Button
+                  variant="outline"
+                  className="self-start"
+                  onClick={() => void openInBrowser()}
+                >
+                  <ExternalLinkIcon aria-hidden="true" />
+                  Open in browser
+                </Button>
+              </div>
+            )}
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
             )}
           </div>
-        )}
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
         )}
         {step === 0 && problem && hasText(draft) && (
           <p role="status" className="text-sm text-muted-foreground">
@@ -342,7 +376,8 @@ function ReportFlow({
         <Button
           variant="outline"
           size="lg"
-          className={cn("min-w-28 bg-card", step === 2 && "invisible")}
+          className={cn("min-w-28 bg-card dark:bg-card", step === 2 && "invisible")}
+          disabled={sending}
           onClick={() => {
             if (step === 0) return onClose();
             setOutcome(null);
@@ -353,7 +388,12 @@ function ReportFlow({
           {step === 0 ? "Close" : "Back"}
         </Button>
         {step === 0 && (
-          <Button size="lg" className="min-w-52" disabled={!!problem} onClick={() => setStep(1)}>
+          <Button
+            size="lg"
+            className="min-w-40 sm:min-w-52"
+            disabled={!!problem}
+            onClick={() => setStep(1)}
+          >
             Review
             <ArrowRightIcon aria-hidden="true" />
           </Button>
@@ -361,7 +401,7 @@ function ReportFlow({
         {step === 1 && (
           <Button
             size="lg"
-            className="min-w-52"
+            className="min-w-40 sm:min-w-52"
             disabled={sending || items === null}
             onClick={() => void send()}
           >
@@ -370,7 +410,7 @@ function ReportFlow({
           </Button>
         )}
         {step === 2 && (
-          <Button size="lg" className="min-w-52" onClick={onClose}>
+          <Button size="lg" className="min-w-40 sm:min-w-52" onClick={onClose}>
             Done
           </Button>
         )}
@@ -387,14 +427,25 @@ export function ReportBugDialog({
   prefill = {},
 }: AppDialogProps & { prefill?: ReportPrefill }) {
   const [dirty, setDirty] = useState(false);
+  const [sending, setSending] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  // Where the keyboard was when the question came up. The question has no trigger, so Radix
+  // would otherwise leave the focus on the page body after "Keep writing".
+  const askedFrom = useRef<HTMLElement | null>(null);
 
   const close = () => {
+    askedFrom.current = null;
     setConfirming(false);
     setDirty(false);
+    setSending(false);
     onOpenChange(false);
   };
-  const requestClose = () => (dirty ? setConfirming(true) : close());
+  const requestClose = () => {
+    if (sending) return;
+    if (!dirty) return close();
+    askedFrom.current = document.activeElement as HTMLElement | null;
+    setConfirming(true);
+  };
 
   return (
     <>
@@ -406,11 +457,24 @@ export function ReportBugDialog({
           size="xl"
           className={cn(DIALOG_NEON, "h-[min(46rem,calc(100dvh-2rem))] sm:max-w-2xl")}
         >
-          {open && <ReportFlow prefill={prefill} onDirtyChange={setDirty} onClose={requestClose} />}
+          {open && (
+            <ReportFlow
+              prefill={prefill}
+              onDirtyChange={setDirty}
+              onSendingChange={setSending}
+              onClose={requestClose}
+            />
+          )}
         </DialogContent>
       </Dialog>
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
-        <AlertDialogContent>
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            if (!askedFrom.current?.isConnected) return;
+            event.preventDefault();
+            askedFrom.current.focus();
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>Discard your report?</AlertDialogTitle>
             <AlertDialogDescription>
@@ -418,9 +482,8 @@ export function ReportBugDialog({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <Button variant="outline" onClick={() => setConfirming(false)}>
-              Keep writing
-            </Button>
+            {/* Radix focuses the Cancel button: without it the keyboard stays in the form. */}
+            <AlertDialogCancel>Keep writing</AlertDialogCancel>
             <Button variant="destructive" onClick={close}>
               Discard
             </Button>

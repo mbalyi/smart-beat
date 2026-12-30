@@ -391,13 +391,13 @@ fn validate(name: &str, bytes: &[u8]) -> Result<(), CommandError> {
     if !has_supported_extension(path) {
         return Err(CommandError::new(
             ErrorKind::UnsupportedType,
-            format!("{name} is not a file type Smart Beat opens."),
+            format!("“{name}” is not a file type Smart Beat opens."),
         ));
     }
     if bytes.len() as u64 > MAX_SIZE {
         return Err(CommandError::new(
             ErrorKind::TooLarge,
-            format!("{name} is too large to open."),
+            format!("“{name}” is too large to open."),
         ));
     }
     let extension = path
@@ -421,7 +421,7 @@ fn validate(name: &str, bytes: &[u8]) -> Result<(), CommandError> {
     } else {
         Err(CommandError::new(
             ErrorKind::NotAScore,
-            format!("{name} is not a valid tab file."),
+            format!("“{name}” is not a valid tab file."),
         ))
     }
 }
