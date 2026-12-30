@@ -28,6 +28,30 @@ async function describeProblem(user: ReturnType<typeof render>["user"]) {
   await screen.findByRole("checkbox", { name: /App version/ });
 }
 
+/** The title of the dialog itself: the last step has a heading with the same words in its body. */
+const dialogTitle = () =>
+  screen.getByRole("dialog").querySelector<HTMLElement>('[data-slot="dialog-title"]')!;
+
+/** The elements an element is described by. */
+const describers = (element: HTMLElement) =>
+  (element.getAttribute("aria-describedby") ?? "")
+    .split(" ")
+    .filter(Boolean)
+    .map((id) => document.getElementById(id)!);
+
+/** A report that is on its way until the test answers it, once for every Send. */
+function renderHeld() {
+  const answers: Array<(value: Submitted) => void> = [];
+  const calls = mockTauri({
+    installer_type: () => "dmg",
+    submit_bug_report: () => new Promise<Submitted>((resolve) => answers.push(resolve)),
+  });
+  const onOpenChange = vi.fn();
+  const view = renderWithProviders(<ReportBugDialog open onOpenChange={onOpenChange} />);
+  const sent = () => calls.filter((call) => call.cmd === "submit_bug_report");
+  return { ...view, answers, sent, onOpenChange };
+}
+
 beforeEach(resetErrorReports);
 
 describe("Report a bug", () => {
@@ -44,11 +68,127 @@ describe("Report a bug", () => {
     const { user } = render();
     expect(screen.getByRole("button", { name: "Review" })).toBeDisabled();
     await user.type(screen.getByLabelText("Title"), "No sound");
-    expect(screen.getByRole("status")).toHaveTextContent(/Say what happened/);
+    expect(screen.getByText(/Say what happened/).closest('[role="status"]')).not.toBeNull();
     await user.type(screen.getByLabelText("What happened"), "It is silent after unplugging.");
     expect(screen.getByRole("button", { name: "Review" })).toBeEnabled();
     await user.type(screen.getByLabelText("E-mail (optional)"), "nobody");
     expect(screen.getByRole("button", { name: "Review" })).toBeDisabled();
+  });
+
+  it("repeats that the report is public where a screen reader hears it on opening", () => {
+    render();
+    const warning = "Your report is public: anyone can read it on GitHub.";
+    expect(screen.getByRole("dialog")).toHaveAccessibleDescription(new RegExp(warning));
+    expect(screen.getByText(warning)).toHaveClass("sr-only");
+  });
+
+  it("shows the title picture above the stepper and names each step", async () => {
+    const { user } = render();
+    const expectPicture = () => {
+      const logo = screen.getByTestId("report-bug-logo");
+      expect(logo.tagName).toBe("IMG");
+      expect(logo).toHaveAttribute("alt", "");
+      expect(logo).toHaveAttribute("aria-hidden", "true");
+      expect(dialogTitle()).toContainElement(logo);
+      const stepper = screen.getByRole("list", { name: "Steps" });
+      expect(logo.compareDocumentPosition(stepper) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    };
+
+    expectPicture();
+    expect(screen.getByRole("dialog")).toHaveAccessibleName("Report a bug");
+
+    await describeProblem(user);
+    expectPicture();
+    expect(screen.getByRole("dialog")).toHaveAccessibleName("Report a bug, step 2 of 3: review");
+
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByRole("link", { name: "View the issue" });
+    expectPicture();
+    expect(screen.getByRole("dialog")).toHaveAccessibleName("Thank you");
+    const body = screen
+      .getByRole("dialog")
+      .querySelector<HTMLElement>('[data-slot="dialog-body"]')!;
+    // Large words for the eye, hidden from readers: the title already says them.
+    const thanks = within(body).getByText("Thank you");
+    expect(thanks).not.toHaveClass("sr-only");
+    expect(thanks).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("reads the number of the filed issue with the last title", async () => {
+    const { user } = render();
+    await describeProblem(user);
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    const filed = await screen.findByText(/Filed as issue number 300\./);
+    expect(filed.id).not.toBe("");
+    expect(describers(dialogTitle())).toContain(filed);
+    expect(dialogTitle()).toHaveAccessibleDescription(/Filed as issue number 300\./);
+    await waitFor(() => expect(dialogTitle()).toHaveFocus());
+  });
+
+  it.each([
+    ["Title", /required|\b5\b/i],
+    ["What happened", /required|\b10\b/i],
+  ])("marks %s as required and says so beside it", (label, words) => {
+    render();
+    const field = screen.getByLabelText(label);
+    expect(field).toHaveAttribute("aria-required", "true");
+    const hint = describers(field).find((node) => words.test(node.textContent ?? ""));
+    expect(hint).toBeDefined();
+    expect(hint).not.toHaveClass("sr-only");
+  });
+
+  it("leaves the optional fields optional", () => {
+    render();
+    for (const label of ["Steps to reproduce (optional)", "E-mail (optional)"]) {
+      expect(screen.getByLabelText(label)).not.toHaveAttribute("aria-required", "true");
+    }
+    expect(screen.getByLabelText("E-mail (optional)")).toHaveAccessibleDescription(
+      /Only if you want an answer by e-mail/,
+    );
+  });
+
+  it("points the field that is wrong to what is wrong with it", async () => {
+    const { user } = render();
+    const title = screen.getByLabelText("Title");
+    const happened = screen.getByLabelText("What happened");
+    const email = screen.getByLabelText("E-mail (optional)");
+    const regions = screen.getAllByRole("status");
+    // Nothing is called wrong before the user has typed.
+    for (const field of [title, happened, email]) {
+      expect(field).not.toHaveAttribute("aria-invalid", "true");
+    }
+
+    await user.type(title, "No");
+    const message = screen.getByText(/Give it a title/).closest<HTMLElement>('[role="status"]')!;
+    // It was there before it had anything to say, so that what it then says is announced.
+    expect(regions).toContain(message);
+    expect(title).toHaveAttribute("aria-invalid", "true");
+    expect(describers(title)).toContain(message);
+    expect(happened).not.toHaveAccessibleDescription(/Give it a title/);
+
+    await user.type(title, " sound at all");
+    // The message moves on to the next field, which is not marked until something is typed there.
+    expect(message).toHaveTextContent(/Say what happened/);
+    expect(happened).not.toHaveAttribute("aria-invalid", "true");
+    await user.type(happened, "It is");
+    expect(message).toHaveTextContent(/Say what happened/);
+    expect(title).not.toHaveAttribute("aria-invalid", "true");
+    expect(describers(title)).not.toContain(message);
+    expect(happened).toHaveAttribute("aria-invalid", "true");
+    expect(describers(happened)).toContain(message);
+
+    await user.type(happened, " silent after unplugging.");
+    expect(message).toBeInTheDocument();
+    expect(message.textContent).toBe("");
+    expect(happened).not.toHaveAttribute("aria-invalid", "true");
+    expect(describers(happened)).not.toContain(message);
+
+    await user.type(email, "nobody");
+    expect(message).toHaveTextContent(/e-mail address does not look right/);
+    expect(email).toHaveAttribute("aria-invalid", "true");
+    expect(describers(email)).toContain(message);
+    // The hint of the field stays with it.
+    expect(email).toHaveAccessibleDescription(/Only if you want an answer by e-mail/);
   });
 
   it("sends nothing before Send, then only what was kept", async () => {
@@ -110,6 +250,27 @@ describe("Report a bug", () => {
     );
   });
 
+  it.each([
+    ["rate-limited", "Try again later"],
+    ["unavailable", "could not be sent"],
+  ])("says again that a second try was %s", async (status, words) => {
+    const { user, answers } = renderHeld();
+    await describeProblem(user);
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    answers[0]!({ status });
+    const first = await screen.findByRole("alert");
+    expect(first).toHaveTextContent(words);
+
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    // The old outcome goes with the new try, or the same failure would not be announced.
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    answers[1]!({ status });
+    const second = await screen.findByRole("alert");
+    expect(second).not.toBe(first);
+    expect(second).toHaveTextContent(words);
+    await waitFor(() => expect(second.parentElement).toHaveFocus());
+  });
+
   it("closes at once when nothing was typed", async () => {
     const { user, onOpenChange } = render();
     await user.keyboard("{Escape}");
@@ -163,20 +324,16 @@ describe("Report a bug", () => {
   it("moves the keyboard to each new step and to a failure", async () => {
     const { user } = render({ status: "unavailable" });
     await describeProblem(user);
-    expect(screen.getByRole("heading", { name: "Report a bug" })).toHaveFocus();
+    expect(
+      screen.getByRole("heading", { name: "Report a bug, step 2 of 3: review" }),
+    ).toHaveFocus();
     await user.click(screen.getByRole("button", { name: "Send" }));
     const alert = await screen.findByRole("alert");
     await waitFor(() => expect(alert.parentElement).toHaveFocus());
   });
 
   it("stays while the report is on its way", async () => {
-    let answer: (value: Submitted) => void = () => {};
-    mockTauri({
-      installer_type: () => "dmg",
-      submit_bug_report: () => new Promise<Submitted>((resolve) => (answer = resolve)),
-    });
-    const onOpenChange = vi.fn();
-    const { user } = renderWithProviders(<ReportBugDialog open onOpenChange={onOpenChange} />);
+    const { user, answers, onOpenChange } = renderHeld();
     await describeProblem(user);
     await user.click(screen.getByRole("button", { name: "Send" }));
     expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
@@ -184,7 +341,27 @@ describe("Report a bug", () => {
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(onOpenChange).not.toHaveBeenCalled();
 
-    answer({ status: "sent", url: ISSUE, number: 300 });
+    answers[0]!({ status: "sent", url: ISSUE, number: 300 });
     expect(await screen.findByRole("link", { name: "View the issue" })).toBeInTheDocument();
+  });
+
+  it("keeps the keyboard on Send while sending, says so, and sends once", async () => {
+    const { user, sent } = renderHeld();
+    await describeProblem(user);
+    const send = screen.getByRole("button", { name: "Send" });
+    const regions = screen.getAllByRole("status");
+    await user.click(send);
+
+    expect(send).toHaveFocus();
+    // Not `disabled`, which would drop the focus to the page.
+    expect(send).toHaveAttribute("aria-disabled", "true");
+    expect(send).not.toBeDisabled();
+    const said = screen.getByText("Sending your report…").closest<HTMLElement>('[role="status"]')!;
+    expect(regions).toContain(said);
+    expect(said).toHaveClass("sr-only");
+
+    await user.click(send);
+    await user.keyboard("{Enter}");
+    expect(sent()).toHaveLength(1);
   });
 });
