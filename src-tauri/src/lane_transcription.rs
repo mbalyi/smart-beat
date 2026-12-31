@@ -29,6 +29,7 @@ const BLOCK: usize = 1_024;
 const RENDER_SHARE: f32 = 0.1;
 const STOPPED: &str = "Transcription stopped.";
 
+#[track_caller]
 fn error(message: impl Into<String>) -> CommandError {
     CommandError::new(ErrorKind::Audio, message)
 }

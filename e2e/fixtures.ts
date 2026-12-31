@@ -79,6 +79,7 @@ type MenuAction =
   | "demo-song"
   | "whats-new"
   | "reset-tips"
+  | "report-bug"
   | "about";
 
 interface MenuState {
@@ -154,6 +155,10 @@ declare global {
     __dialogResult: string | null;
     __pdfExports?: { path: string; page: Record<string, unknown>; parts: number }[];
     __pdfFail?: string;
+    /** Report a bug (#267): what was sent, what was opened in the browser, and the answer. */
+    __bugReports?: { title: string; diagnostics: Record<string, unknown> }[];
+    __bugReportPages?: { kind: string; title: string; body: string }[];
+    __bugReportAnswer?: { status: "rate-limited" | "unavailable" };
     __engineChains?: Record<string, { type: string }[]>;
     __pluginsEnabled?: boolean;
     __pluginLoading?: boolean;

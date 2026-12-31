@@ -256,7 +256,8 @@ fn imported_sounds_stay_on_this_computer() {
     // Dropbox, and the large stems files of Stem separation, #186; nothing is sent until an
     // account is connected), and the Practice together meeting service (src/practice_signal.rs:
     // setup messages for a session over the internet; nothing is sent until the user starts one).
-    // Transcription runs on this
+    // Report a bug (src/feedback.rs) sends what the user typed and reviewed, when they press
+    // Send. Transcription runs on this
     // computer and sends nothing.
     // No other client, no fs/http/shell permission, no remote host in the CSP. The updater
     // plugin makes its own request from Rust.
@@ -287,6 +288,8 @@ fn imported_sounds_stay_on_this_computer() {
             "cloud/onedrive.rs",
             "cloud/dropbox.rs",
             "practice_signal.rs",
+            // Report a bug (docs/feedback.md): sends only what the user reviewed, on Send.
+            "feedback.rs",
         ];
         assert!(
             owners.iter().any(|owner| file == src.join(owner)) || !source.contains(client),

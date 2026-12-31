@@ -76,6 +76,7 @@ import { isExistingUser } from "@/lib/tour/tour-store";
 import { latestFeatures, pendingFeatures, releaseOf } from "@/lib/tour/whats-new";
 import { APP_VERSION } from "@/lib/project-info";
 import { errorText } from "@/lib/errors";
+import { onBugReportRequest, type ReportPrefill } from "@/lib/feedback";
 import { hasScoreExtension } from "@/lib/score/errors";
 import { baseName } from "@/lib/score/format";
 import {
@@ -418,6 +419,14 @@ export function App() {
     setReturnFocusTo(returnFocusTo);
     setDialog(next);
   };
+
+  // "Report this problem" on an error toast (#267): Report a bug, with the title filled in.
+  const [reportPrefill, setReportPrefill] = useState<ReportPrefill>({});
+  const reportProblem = useEffectEvent((prefill: ReportPrefill) => {
+    setReportPrefill(prefill);
+    showDialog("report-bug");
+  });
+  useEffect(() => onBugReportRequest((prefill) => reportProblem(prefill)), []);
 
   // On the stem page, + starts a stem separation (when the feature is on); elsewhere a new song.
   const newStem = stemSong && isEnabled("stem-separation");
@@ -785,6 +794,7 @@ export function App() {
       case "shortcuts":
       case "settings":
       case "licenses":
+      case "report-bug":
         showDialog(action);
         break;
       case "cloud-settings":
@@ -998,9 +1008,11 @@ export function App() {
         onOpenChange={(next) => {
           if (dialog === "whats-new" && next !== "whats-new") tour.markVersionSeen();
           if (next !== "settings") setSettingsSection(null);
+          if (next !== "report-bug") setReportPrefill({});
           setDialog(next);
         }}
         settingsSection={settingsSection}
+        reportPrefill={reportPrefill}
         returnFocusTo={returnFocusTo}
         audioProvider={muscriptorProvider}
         whatsNew={whatsNew}

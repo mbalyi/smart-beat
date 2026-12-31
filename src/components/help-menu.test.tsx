@@ -24,6 +24,14 @@ describe("HelpMenu", () => {
     );
   });
 
+  it("opens Report a bug", async () => {
+    const onSelect = vi.fn();
+    const { user } = renderWithProviders(<HelpMenu onSelect={onSelect} />);
+    await user.click(screen.getByRole("button", { name: "Help" }));
+    await user.click(screen.getByRole("menuitem", { name: "Report a Bug" }));
+    expect(onSelect).toHaveBeenCalledWith("report-bug", expect.anything());
+  });
+
   it("lists Check for Updates only when the app can update itself", async () => {
     const onCheckForUpdates = vi.fn();
     const { user, unmount } = renderWithProviders(

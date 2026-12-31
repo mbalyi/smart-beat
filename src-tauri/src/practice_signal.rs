@@ -378,6 +378,7 @@ fn base() -> Result<&'static str, CommandError> {
     })
 }
 
+#[track_caller]
 fn failure(error: SignalError) -> CommandError {
     let kind = match error {
         SignalError::NotFound => ErrorKind::InvalidCode,

@@ -1,3 +1,4 @@
+import { resetErrorReports, setCommandErrorSink, type CommandFailure } from "@/lib/error-reports";
 import { invoke } from "@/lib/invoke";
 import { mockTauri } from "@/test/tauri";
 
@@ -81,6 +82,21 @@ describe("invoke", () => {
     await expect(invoke("get_usage_settings")).rejects.toBeTruthy();
     await settle();
     expect(counted(calls)).toEqual([]);
+  });
+
+  it("hands a failed command to crash reports with the stack of its caller", async () => {
+    resetErrorReports();
+    const sent: CommandFailure[] = [];
+    setCommandErrorSink((failure) => `${sent.push(failure)}`);
+    mockTauri({
+      audio_start: () => {
+        throw { kind: "audio", message: "no device", at: "src-tauri/src/audio/mod.rs:76:5" };
+      },
+    });
+    await expect(invoke("audio_start")).rejects.toBeTruthy();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.origin?.stack).toContain("invoke.test.ts");
+    resetErrorReports();
   });
 
   it("counts nothing outside the desktop app", async () => {

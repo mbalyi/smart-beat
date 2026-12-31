@@ -87,10 +87,12 @@ pub struct ExportResult {
     pub clipped: bool,
 }
 
+#[track_caller]
 fn fail(kind: ErrorKind, message: impl Into<String>) -> CommandError {
     CommandError::new(kind, message)
 }
 
+#[track_caller]
 fn write_err(e: &std::io::Error) -> CommandError {
     if is_disk_full(e) {
         fail(ErrorKind::Io, DISK_FULL)
@@ -99,6 +101,7 @@ fn write_err(e: &std::io::Error) -> CommandError {
     }
 }
 
+#[track_caller]
 fn audio_err(message: String) -> CommandError {
     if message == bundle::STOPPED {
         bundle::stopped()

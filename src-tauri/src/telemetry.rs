@@ -870,7 +870,7 @@ fn entries(counters: &Counters) -> Vec<Entry> {
 }
 
 /// `dmg`, `windows`, `appimage`, `linux-pkg` or `dev`.
-fn installer() -> String {
+pub fn installer() -> String {
     match BUILT_INSTALLER.filter(|i| !i.is_empty()) {
         Some("linux") if std::env::var_os("APPIMAGE").is_some() => "appimage".into(),
         Some("linux") => "linux-pkg".into(),

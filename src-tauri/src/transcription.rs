@@ -39,6 +39,7 @@ const INSTRUMENTS: &str = include_str!("../../src/lib/audio-transcription/instru
 const EARLY_CANCEL: Duration = Duration::from_secs(60);
 const STOPPED: &str = "Transcription stopped.";
 
+#[track_caller]
 fn error(message: impl Into<String>) -> CommandError {
     CommandError::new(ErrorKind::Audio, message)
 }

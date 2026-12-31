@@ -298,3 +298,81 @@ describe("scrubFilename", () => {
     expect(scrubFilename(raw)).toBeNull();
   });
 });
+
+describe("a failed command (#266)", () => {
+  const command = {
+    tags: { command: "audio_start", area: "audio", kind: "audio", user: "jane" },
+    extra: {
+      coreLocation: { filename: "src-tauri/src/audio/mod.rs", lineno: 76, colno: 5 },
+      path: "/Users/jane",
+    },
+    exception: {
+      values: [
+        {
+          type: "audio:audio",
+          value: "Could not open “Jane's Interface” for /Users/jane/Music/My Secret Song.gp5",
+          stacktrace: { frames: [{ filename: "tauri://localhost/assets/index-AbC123.js" }] },
+        },
+      ],
+    },
+  };
+  const scrub = (extra: Record<string, unknown> = {}) =>
+    scrubCrashEvent(sdkEvent([], { ...command, ...extra }), CONTEXT);
+
+  it("keeps the command, area and kind, the cleaned message and the core's line", () => {
+    const event = scrub();
+    expect(event?.tags).toEqual({
+      os: "macos",
+      command: "audio_start",
+      area: "audio",
+      kind: "audio",
+    });
+    expect(event?.fingerprint).toEqual(["command-error", "audio_start", "audio"]);
+    expect(event?.exception.values).toEqual([
+      {
+        type: "audio:audio",
+        value: "Could not open “<name>” for <path>.gp5",
+        stacktrace: {
+          frames: [
+            { filename: "index-AbC123.js" },
+            {
+              filename: "src-tauri/src/audio/mod.rs",
+              function: "audio_start",
+              lineno: 76,
+              colno: 5,
+            },
+          ],
+        },
+      },
+    ]);
+    expect(JSON.stringify(event)).not.toMatch(/jane|Secret|Users|Interface/i);
+  });
+
+  it("sends the core's line alone when the UI stack has nothing to keep", () => {
+    const event = scrub({
+      exception: { values: [{ type: "Error", stacktrace: { frames: [] } }] },
+    });
+    expect(event?.exception.values[0]?.stacktrace.frames).toHaveLength(1);
+    expect(event?.exception.values[0]).not.toHaveProperty("value");
+  });
+
+  it("is nothing without any frame", () => {
+    expect(scrub({ extra: {}, exception: { values: [{ type: "Error" }] } })).toBeNull();
+  });
+
+  it("never takes a core line that is not a source file of the app", () => {
+    const event = scrub({ extra: { coreLocation: { filename: "/Users/jane/x.rs", lineno: 1 } } });
+    expect(JSON.stringify(event)).not.toContain("jane");
+  });
+
+  it.each([
+    { command: "Audio Start" },
+    { command: "audio_start", area: "jane" },
+    { command: "audio_start", kind: "jane" },
+  ])("treats tags it does not know as any other error: %o", (tags) => {
+    const event = scrub({ tags: { area: "audio", kind: "audio", ...tags } });
+    expect(event?.tags).toEqual({ os: "macos" });
+    expect(event?.fingerprint).toBeUndefined();
+    expect(event?.exception.values[0]).not.toHaveProperty("value");
+  });
+});

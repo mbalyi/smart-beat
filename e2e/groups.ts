@@ -84,6 +84,7 @@ export const SMOKE_GROUPS = {
     "**/updater.spec.ts",
     "**/analytics.spec.ts",
     "**/crash-reports.spec.ts",
+    "**/report-bug.spec.ts",
     "**/feedback-90.spec.ts",
     "**/quit-guard.spec.ts",
   ],

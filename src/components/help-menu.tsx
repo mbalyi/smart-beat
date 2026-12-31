@@ -1,5 +1,6 @@
 import { useRef } from "react";
 import {
+  BugIcon,
   CircleHelpIcon,
   CompassIcon,
   DownloadIcon,
@@ -116,6 +117,10 @@ export function HelpMenu({
           </DropdownMenuItem>
         )}
         <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => select("report-bug")}>
+          <BugIcon />
+          Report a Bug
+        </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => select("about")}>
           <InfoIcon />
           About Smart Beat

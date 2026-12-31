@@ -79,7 +79,7 @@ const AREA_RULES: ReadonlyArray<readonly [ErrorArea, RegExp]> = [
   ],
   [
     "settings",
-    /^(app_info|menu_shortcuts|update_menu_state|load_mixer_settings|save_mixer_settings|read_project_settings|write_project_settings|arm_quit_guard|allow_quit|confirm_quit)$/,
+    /^(app_info|menu_shortcuts|update_menu_state|load_mixer_settings|save_mixer_settings|read_project_settings|write_project_settings|arm_quit_guard|allow_quit|confirm_quit|installer_type|submit_bug_report|open_bug_report_page)$/,
   ],
 ];
 

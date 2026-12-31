@@ -23,6 +23,7 @@ type HomeCard = Feature["title"];
 /** The start page card each feature belongs to. */
 const HOME_CARD: Record<string, HomeCard> = {
   // 1.4
+  "report-bug": "Open, play and practice",
   "midi-lanes": "Audio tracks & editing",
   "follow-player": "Practice together",
   "practice-together-sync": "Practice together",

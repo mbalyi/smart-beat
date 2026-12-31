@@ -6,6 +6,7 @@ Release notes for every version. The release workflow publishes the section that
 
 ### New
 
+- **Report a bug from the app.** **Help › Report a Bug**, or **Report this problem** on some error messages, sends your report to the developers as a public GitHub issue, without a GitHub account. You see everything that will be sent, you can remove any detail, and no song, file name or folder is attached. If it cannot be sent, you can open it in your browser instead.
 - **MIDI lanes.** Add a MIDI lane next to your audio lanes and play it with a General MIDI sound, the drum kit, an imported kit, a pad bank of your own samples or a VST3/CLAP instrument. MIDI clips move, split, trim, copy and glue like audio clips, play through the lane's effects and sends, and are part of the WAV export. Songs saved with MIDI lanes use settings version 4, which earlier versions of Smart Beat cannot open; songs without one stay readable by them.
 - **The MIDI editor.** Double-click a MIDI clip to edit it in a piano roll, a drum grid with drum names, or an event list. Draw, move, resize and erase notes, drag a note's top edge for velocity, add controller lanes (modulation, sustain, pitch bend and any controller), snap to straight, triplet, dotted or swung grids, and quantize with a preview, strength, swing and ranges. Your playing is kept, so Unquantize always goes back. Humanize, transpose (also into a scale), note properties, step input from F1 to F12, MIDI file import and export, Write into the tab and Render to audio are in the toolbar.
 - **Record from a pad controller, keyboard or drum kit.** Connected MIDI devices are found on their own (Bluetooth ones once paired in Audio MIDI Setup). Arm a MIDI lane with its record icon to hear what you play, then record at the playhead, punched into or looping the selected bars, with the count-in, in New take, Overdub, Replace, Touch replace or Latch replace mode, optionally quantized to 1/16; the result goes on the lane, a new lane or into the tab. The on-screen drum pads and the computer keyboard play and record too.
@@ -24,6 +25,8 @@ Release notes for every version. The release workflow publishes the section that
 - **Practice together: follow a player.** While you edit a tab together, the toolbar shows a round badge with the initials of each other player, in their colour (point at it for the name). Click a badge to follow that player: the view shows their track and keeps their cursor in sight as they move, and "Following …" says so. Click the badge again, press Escape, scroll, click in the score or make an edit to stop; it also stops when they leave.
 
 ### Changed
+
+- **Crash reports now include failed actions.** When something you started fails, such as opening the audio device, the report holds the action's name, the line of Smart Beat's code that failed and the error text, with names, file names and folders removed on your computer first. The same switch in **Help › Settings** turns it off.
 
 - **Recent songs are in the order you used them.** Tabs and separated songs now share one list, the one you last opened, saved or switched to first, and the oldest drop off after ten. A new tab joins the list on its first save, Save As adds the new file, and File › Open Recent uses the same order. Your existing list is kept.
 

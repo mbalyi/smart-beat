@@ -44,6 +44,7 @@ pub fn group_of(index: usize) -> i32 {
     }
 }
 
+#[track_caller]
 fn stopped(failure: Failure) -> CommandError {
     match failure {
         Failure::Cancelled => error(STOPPED),

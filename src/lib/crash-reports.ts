@@ -13,6 +13,7 @@ import type * as SentryBrowser from "@sentry/browser";
 import type { BrowserOptions } from "@sentry/browser";
 
 import { scrubCrashEvent, type CrashContext, type CrashOs } from "@/lib/crash-scrub";
+import { setCommandErrorSink, type CommandFailure } from "@/lib/error-reports";
 import { APP_VERSION } from "@/lib/project-info";
 import {
   getCrashReportSettings,
@@ -116,6 +117,21 @@ let wanted = false;
 let running: { client: SentryClient; session: CrashSession; sdk: SentrySdk } | null = null;
 let starting: Promise<void> | null = null;
 
+/**
+ * A failed command as an exception (#266): the UI stack of the call, with the line of the core that
+ * made the error beside it. The scrubber turns the tags into the type and the grouping.
+ */
+function captureCommandError(sdk: SentrySdk, failure: CommandFailure): string {
+  const { command, area, kind, message, at } = failure;
+  const error = failure.origin ?? new Error();
+  error.name = `${area}:${kind}`;
+  error.message = message;
+  return sdk.captureException(error, {
+    tags: { command, area, kind },
+    ...(at ? { extra: { coreLocation: at } } : {}),
+  });
+}
+
 async function start(): Promise<void> {
   if (running) return;
   starting ??= (async () => {
@@ -127,7 +143,10 @@ async function start(): Promise<void> {
       if (!wanted || running) return;
       const session: CrashSession = { live: true };
       const client = sdk.init(crashReportOptions(dsn, session, sdk));
-      if (client) running = { client, session, sdk };
+      if (client) {
+        running = { client, session, sdk };
+        setCommandErrorSink((failure) => captureCommandError(sdk, failure));
+      }
     } finally {
       starting = null;
     }
@@ -139,6 +158,7 @@ async function start(): Promise<void> {
 function stop(): void {
   const current = running;
   running = null;
+  setCommandErrorSink(null);
   if (!current) return;
   current.session.live = false;
   current.client.getOptions().enabled = false;

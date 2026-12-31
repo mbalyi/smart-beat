@@ -27,6 +27,13 @@ export interface FeatureEntry {
 
 export const FEATURE_REGISTRY: readonly FeatureEntry[] = [
   {
+    id: "report-bug",
+    title: "Report a bug from the app",
+    summary:
+      "Choose Help › Report a Bug to tell us what went wrong or what you would like. No account is needed. You see everything that will be sent, you can remove any detail, and your report becomes a public issue on GitHub.",
+    since: "1.4.0",
+  },
+  {
     id: "midi-lanes",
     title: "MIDI lanes, the MIDI editor and your pad controller",
     summary:
@@ -66,7 +73,7 @@ export const FEATURE_REGISTRY: readonly FeatureEntry[] = [
     id: "crash-reports-default",
     title: "Crash reports are on by default",
     summary:
-      "When Smart Beat fails with an unexpected error, it now sends one small report so the problem can be fixed: only the kind of error, the program's own stack trace, the app version and your operating system. Never your songs, file names, folders, messages or anything that identifies you, and never a screen recording. Turn it off any time in Help › Settings › Send crash reports; a choice you already made is kept.",
+      "When Smart Beat fails, it now sends one small report so the problem can be fixed: the kind of error, the program's own stack trace, the app version, your operating system and, for a failed action, its name and error text with names and folders removed. Never your songs, file names or anything that identifies you, and never a screen recording. Turn it off any time in Help › Settings › Send crash reports; a choice you already made is kept.",
     since: "1.4.0",
   },
   {

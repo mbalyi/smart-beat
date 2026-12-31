@@ -9,6 +9,7 @@ fn main() {
     // Set by the release pipeline (docs/analytics.md); without them the usage counters are off.
     println!("cargo:rerun-if-env-changed=SMART_BEAT_ANALYTICS_URL");
     println!("cargo:rerun-if-env-changed=SMART_BEAT_SIGNALING_URL");
+    println!("cargo:rerun-if-env-changed=SMART_BEAT_FEEDBACK_URL");
     println!("cargo:rerun-if-env-changed=SMART_BEAT_INSTALLER");
     cloud_client_ids();
     native_muscriptor();

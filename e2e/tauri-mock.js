@@ -544,6 +544,21 @@
     switch (cmd) {
       case "app_info":
         return APP_INFO;
+      // Report a bug (#267): reports are kept on the window; `__bugReportAnswer` sets the outcome.
+      case "installer_type":
+        return "dmg";
+      case "submit_bug_report":
+        (window.__bugReports ??= []).push(args.report);
+        return (
+          window.__bugReportAnswer ?? {
+            status: "sent",
+            url: "https://github.com/mbalyi/smart-beat/issues/300",
+            number: 300,
+          }
+        );
+      case "open_bug_report_page":
+        (window.__bugReportPages ??= []).push(args);
+        return null;
       case "menu_shortcuts":
         return SHORTCUTS;
       case "read_score_file":

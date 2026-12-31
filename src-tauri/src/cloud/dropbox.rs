@@ -199,6 +199,7 @@ impl Dropbox {
 }
 
 /// The error for an answer that is not a success.
+#[track_caller]
 fn upload_error(reply: &transfer::Reply) -> CommandError {
     if reply.is_transient() {
         return reply.into_error("The file");
@@ -286,6 +287,7 @@ fn first_link(body: &[u8]) -> Option<(String, Option<String>)> {
 
 /// Dropbox answers a link it will not make (an account without that kind of link) with a 409 that
 /// the generic mapping reports as a network problem; for a share it is a refusal.
+#[track_caller]
 fn share_refused(error: CommandError) -> CommandError {
     if error.kind == ErrorKind::Network && error.message.contains("(409)") {
         CommandError::new(
@@ -297,6 +299,7 @@ fn share_refused(error: CommandError) -> CommandError {
     }
 }
 
+#[track_caller]
 fn status_error(status: u16, body: &[u8], what: &str) -> CommandError {
     if status == 409 {
         let text = String::from_utf8_lossy(body);
@@ -388,13 +391,13 @@ fn validate(name: &str, bytes: &[u8]) -> Result<(), CommandError> {
     if !has_supported_extension(path) {
         return Err(CommandError::new(
             ErrorKind::UnsupportedType,
-            format!("{name} is not a file type Smart Beat opens."),
+            format!("“{name}” is not a file type Smart Beat opens."),
         ));
     }
     if bytes.len() as u64 > MAX_SIZE {
         return Err(CommandError::new(
             ErrorKind::TooLarge,
-            format!("{name} is too large to open."),
+            format!("“{name}” is too large to open."),
         ));
     }
     let extension = path
@@ -418,7 +421,7 @@ fn validate(name: &str, bytes: &[u8]) -> Result<(), CommandError> {
     } else {
         Err(CommandError::new(
             ErrorKind::NotAScore,
-            format!("{name} is not a valid tab file."),
+            format!("“{name}” is not a valid tab file."),
         ))
     }
 }

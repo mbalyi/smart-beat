@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 
-import { expect, expectNoA11yViolations, test } from "./fixtures";
+import { emitMenuAction, expect, expectNoA11yViolations, openSong, test } from "./fixtures";
 
 /**
  * Crash reports, on by default and off when the user switches them off (docs/crash-reports.md).
@@ -188,6 +188,46 @@ test.describe("crash reports", () => {
     await app.reload();
     await expect(app.getByRole("heading", { level: 1 })).toBeVisible();
     await crashUntilSent(app, requests);
+  });
+
+  test("a failed action sends one event with its command and a cleaned message (#266)", async ({
+    app,
+  }) => {
+    const requests = await captureSentry(app);
+    await app.addInitScript((dsn) => {
+      window.__sentryTestDsn = dsn;
+      window.__crashReports = { enabled: true, available: true };
+    }, TEST_DSN);
+    await app.reload();
+    await expect(app.getByRole("heading", { level: 1 })).toBeVisible();
+    await openSong(app);
+    // Wait for the client: it loads after the app has started.
+    await crashUntilSent(app, requests);
+    requests.length = 0;
+
+    await app.evaluate(() => {
+      window.__saveResult = "/Users/jane/Music/song.pdf";
+      window.__pdfFail = "Cannot write /Users/jane/Music/My Secret Song.gp5";
+    });
+    await emitMenuAction(app, "export-pdf");
+    await expect(app.getByText("Couldn't export the PDF")).toBeVisible();
+
+    const failed = () =>
+      eventsOf(requests).filter(
+        (event) => (event.tags as { area?: string } | undefined)?.area === "export",
+      );
+    await expect.poll(() => failed().length).toBe(1);
+    const [event] = failed() as {
+      tags: Record<string, string>;
+      release: string;
+      exception: { values: { type: string; value: string; stacktrace: { frames: unknown[] } }[] };
+    }[];
+    expect(event!.tags).toMatchObject({ area: "export", kind: "io" });
+    expect(event!.release).toBeTruthy();
+    expect(event!.exception.values[0]!.type).toBe("export:io");
+    expect(event!.exception.values[0]!.value).toBe("Cannot write <path>.gp5");
+    expect(event!.exception.values[0]!.stacktrace.frames.length).toBeGreaterThan(0);
+    expect(requests.map(({ body }) => body).join("\n")).not.toMatch(/jane|Secret Song/i);
   });
 
   test("without a core DSN the switch is not offered and nothing is sent", async ({ app }) => {

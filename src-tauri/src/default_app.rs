@@ -44,6 +44,7 @@ impl MidiDefaultApp {
     };
 }
 
+#[track_caller]
 fn failed(message: impl Into<String>) -> CommandError {
     CommandError::new(ErrorKind::Io, message)
 }
@@ -172,6 +173,7 @@ pub mod mac {
     }
 
     /// A readable message for a failed `LSSetDefaultRoleHandlerForContentType`.
+    #[track_caller]
     pub fn set_error(status: i32) -> CommandError {
         if status == APPLICATION_NOT_FOUND {
             failed(

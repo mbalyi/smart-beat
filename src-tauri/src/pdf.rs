@@ -30,6 +30,7 @@ pub struct PdfPage {
     pub landscape: bool,
 }
 
+#[track_caller]
 fn io_error(message: impl Into<String>) -> CommandError {
     CommandError::new(ErrorKind::Io, message)
 }

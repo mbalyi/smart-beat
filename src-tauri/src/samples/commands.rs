@@ -24,6 +24,7 @@ pub const PREVIEW_ENDED_EVENT: &str = "samples://preview-ended";
 const DEFAULT_FILES_NAME: &str = "Imported samples";
 const MAX_NAME_CHARS: usize = 80;
 
+#[track_caller]
 fn error(kind: ErrorKind, message: impl Into<String>) -> CommandError {
     CommandError::new(kind, message)
 }
@@ -113,6 +114,7 @@ impl Drop for Job<'_> {
     }
 }
 
+#[track_caller]
 fn stop_error(stop: Stop) -> CommandError {
     match stop {
         Stop::Cancelled => error(ErrorKind::Io, "Cancelled."),

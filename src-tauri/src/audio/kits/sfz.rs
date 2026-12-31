@@ -210,25 +210,26 @@ impl Reader {
     fn read(&mut self, path: &Path, depth: usize) {
         if depth > MAX_INCLUDE_DEPTH {
             self.errors
-                .push(format!("{}: includes nested too deep", path.display()));
+                .push(format!("“{}”: includes nested too deep", path.display()));
             return;
         }
         let text = match std::fs::metadata(path) {
             Ok(meta) if meta.len() > MAX_SFZ_BYTES => {
-                self.errors.push(format!("{} is too large", path.display()));
+                self.errors
+                    .push(format!("“{}” is too large", path.display()));
                 return;
             }
             Ok(_) => match std::fs::read(path) {
                 Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
                 Err(e) => {
                     self.errors
-                        .push(format!("{} cannot be read: {e}", path.display()));
+                        .push(format!("“{}” cannot be read: {e}", path.display()));
                     return;
                 }
             },
             Err(e) => {
                 self.errors
-                    .push(format!("{} cannot be read: {e}", path.display()));
+                    .push(format!("“{}” cannot be read: {e}", path.display()));
                 return;
             }
         };

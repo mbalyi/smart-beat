@@ -198,6 +198,9 @@ jobs:
           # Practice together over the internet (#158, docs/practice-together.md): the address of the
           # signaling Worker. Without it the app only offers the same-network option.
           SMART_BEAT_SIGNALING_URL: ${{ github.event_name != 'pull_request' && vars.SIGNALING_URL || '' }}
+          # Bug reports from inside the app (#267, docs/feedback.md): the address of the feedback
+          # Worker. Without it the dialog only opens a prefilled issue in the browser.
+          SMART_BEAT_FEEDBACK_URL: ${{ github.event_name != 'pull_request' && vars.FEEDBACK_URL || '' }}
           # Crash reports, on by default (docs/crash-reports.md): the DSNs of the two Sentry projects, UI and
           # core. Without a value, in a pull request or in a fork, that side is built as a no-op.
           SMART_BEAT_SENTRY_DSN_FRONTEND: ${{ github.event_name != 'pull_request' && secrets.SMART_BEAT_SENTRY_DSN_FRONTEND || '' }}
