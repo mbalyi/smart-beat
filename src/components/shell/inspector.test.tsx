@@ -152,7 +152,7 @@ describe("Inspector: SONG tab", () => {
     expect(screen.queryByText(/wrong length/)).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Transpose" }));
-    await user.click(screen.getByRole("button", { name: "Fix bar lengths" }));
+    await user.click(screen.getByRole("button", { name: "Fix bar durations" }));
     await user.click(screen.getByRole("button", { name: "Change the tempo" }));
     expect(actions.onTempo).toHaveBeenCalledOnce();
     expect(actions.onTranspose).toHaveBeenCalledOnce();

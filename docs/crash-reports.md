@@ -63,7 +63,7 @@ What leaves the device for a failure in the UI (the Rust half sends the same fie
       }
     ]
   },
-  "release": "1.3.0",
+  "release": "1.4.0",
   "environment": "production",
   "tags": { "os": "macos" },
   "server_name": ""

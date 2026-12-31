@@ -30,7 +30,7 @@ export const FEATURE_REGISTRY: readonly FeatureEntry[] = [
     id: "report-bug",
     title: "Report a bug from the app",
     summary:
-      "Choose Help › Report a Bug to tell us what went wrong or what you would like. No account is needed. You see everything that will be sent, you can remove any detail, and your report becomes a public issue on GitHub.",
+      "Choose Help › Report a Bug to tell us what went wrong or what you would like. You see everything that will be sent, you can remove any detail, and your report becomes a public issue on GitHub. If the app cannot send it itself, you can open it in your browser, which needs a GitHub account.",
     since: "1.4.0",
   },
   {

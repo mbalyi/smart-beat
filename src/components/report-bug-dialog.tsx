@@ -280,7 +280,7 @@ function ReportFlow({
         <DialogDescription className="[@media(max-height:32rem)]:sr-only">
           {step === 0 && (
             <>
-              Tell us what went wrong or what you would like. No account is needed.
+              Tell us what went wrong or what you would like.
               <span className="sr-only"> Your report is public: anyone can read it on GitHub.</span>
             </>
           )}

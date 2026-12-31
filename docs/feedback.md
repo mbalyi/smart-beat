@@ -1,6 +1,6 @@
 # Bug reports and feedback from the app
 
-**Help › Report a Bug** (also an action on some error messages, "Report this problem") files what the user types as an issue in [`mbalyi/smart-beat`](https://github.com/mbalyi/smart-beat/issues), with no GitHub account needed. It is its own, user-started send: it does not depend on the usage counters or the crash report switches, and it does not use Sentry's user feedback.
+**Help › Report a Bug** (also an action on some error messages, "Report this problem") files what the user types as an issue in [`mbalyi/smart-beat`](https://github.com/mbalyi/smart-beat/issues). No GitHub account is needed when the app can send the report itself; when it cannot, the browser way [below](#where-it-goes) needs one. It is its own, user-started send: it does not depend on the usage counters or the crash report switches, and it does not use Sentry's user feedback.
 
 ## What is sent
 
