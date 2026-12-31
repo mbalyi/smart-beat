@@ -99,7 +99,7 @@ export const FEATURES: readonly Feature[] = [
     badge: "Available",
     status: "available",
     description:
-      "Put audio files, recordings and stems on lanes next to your tracks, in time with the notes: move, trim, split and fade clips, give each lane its own colour, pitch and effects, sync the audio to the score and record plain takes.",
+      "Put audio files, recordings and stems on lanes next to your tracks, in time with the notes: move, trim, split and fade clips, give each lane its own colour, pitch and effects, sync the audio to the score and record plain takes. Add MIDI lanes, edit them in a piano roll or drum grid and record them from a pad controller.",
   },
   {
     title: "Speech to tab",
