@@ -497,16 +497,23 @@ function PadSound({
     step: number,
     text: string,
   ) => (
-    <LabeledSlider
-      label={label}
-      valueText={text}
-      value={value}
-      min={min}
-      max={max}
-      step={step}
-      disabled={!slot}
-      onValueChange={(v) => onChange({ [key]: v } as Partial<PadSlot>)}
-    />
+    <div className="flex min-w-0 flex-col gap-1">
+      {/* For the eyes only: the thumb already carries the same name and value. */}
+      <div aria-hidden="true" className="flex flex-wrap justify-between gap-x-2 text-sm">
+        <span>{label}</span>
+        <span className="text-muted-foreground tabular-nums">{text}</span>
+      </div>
+      <LabeledSlider
+        label={label}
+        valueText={text}
+        value={value}
+        min={min}
+        max={max}
+        step={step}
+        disabled={!slot}
+        onValueChange={(v) => onChange({ [key]: v } as Partial<PadSlot>)}
+      />
+    </div>
   );
   return (
     <div className="flex flex-col gap-3">
@@ -554,7 +561,7 @@ function PadSound({
             ]}
             onChange={(playback) => onChange({ playback })}
           />
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-x-5 gap-y-3 sm:grid-cols-2">
             {slider(
               "Volume",
               "volume",

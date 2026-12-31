@@ -348,7 +348,7 @@ docs/                Licensing, code signing, releases and updates, ADRs
 
 ## Reporting a bug
 
-**Help › Report a Bug** sends your report to the developers as a public GitHub issue, without a GitHub account. You see everything that will be sent first and can remove any detail; no song, file name or folder is attached. Details: [`docs/feedback.md`](docs/feedback.md).
+**Help › Report a Bug** turns what you write into a public GitHub issue for the developers. You see everything that will be sent first and can remove any detail; no song, file name or folder is attached. If the app cannot send it itself, you can open it as a prefilled issue in your browser, which needs a GitHub account. Details: [`docs/feedback.md`](docs/feedback.md).
 
 ## Privacy and usage statistics
 

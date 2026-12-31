@@ -73,6 +73,47 @@ describe("the note dialogs", () => {
     expect(onApply).toHaveBeenCalled();
   });
 
+  it.each([
+    [0, "every note of the clip"],
+    [1, "1 selected note"],
+    [3, "3 selected notes"],
+  ])("quantize, humanize and transpose name %i selected as %s", (selectedCount, scope) => {
+    const props = { open: true, onOpenChange: () => {}, selectedCount, onApply: () => {} };
+    const { rerender } = renderWithProviders(
+      <QuantizeDialog {...props} grid={DEFAULT_GRID} onPreview={() => {}} />,
+    );
+    expect(screen.getByRole("dialog")).toHaveAccessibleDescription(
+      `Line up ${scope} with the grid. How you played stays saved, so you can always go back.`,
+    );
+    rerender(<HumanizeDialog {...props} />);
+    expect(screen.getByRole("dialog")).toHaveAccessibleDescription(
+      `Nudge ${scope} a little off the grid and vary how hard they are played.`,
+    );
+    rerender(<TransposeDialog {...props} />);
+    expect(screen.getByRole("dialog")).toHaveAccessibleDescription(
+      `Move ${scope} up or down. Keep them in a key if you like.`,
+    );
+  });
+
+  it("quantize shows the strength with a visible label that follows the slider", async () => {
+    const { user } = renderWithProviders(
+      <QuantizeDialog
+        open
+        onOpenChange={() => {}}
+        grid={DEFAULT_GRID}
+        selectedCount={0}
+        onPreview={() => {}}
+        onApply={() => {}}
+      />,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Quantize" });
+    expect(within(dialog).getByText("Strength: 100 %")).toBeVisible();
+    within(dialog).getByRole("slider", { name: "Strength" }).focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(within(dialog).getByText("Strength: 99 %")).toBeVisible();
+    await expectNoA11yViolations(dialog);
+  });
+
   it("humanize and transpose apply their amounts", async () => {
     const humanize = vi.fn();
     const transpose = vi.fn();

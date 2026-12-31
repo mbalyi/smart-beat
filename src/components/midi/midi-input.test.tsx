@@ -280,6 +280,32 @@ describe("PadBoardDialog", () => {
     expect(latest.lanes!.canUndo).toBe(false);
   });
 
+  it("shows a name and the value above each of a pad's sliders", async () => {
+    recordUpdates();
+    const { user } = renderWithProviders(<Board />);
+    await screen.findByRole("option", { name: "Pad Controller" });
+    await user.click(pad(1));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Or a drum of the kit" }), "38");
+    const names = [
+      "Volume",
+      "Pan",
+      "Tune",
+      "Velocity",
+      "Choke group",
+      "Voices",
+      "Reverb send (bus 1)",
+      "Delay send (bus 2)",
+    ];
+    expect(screen.getAllByRole("slider")).toHaveLength(names.length);
+    for (const name of names) {
+      const thumb = screen.getByRole("slider", { name });
+      const label = screen.getByText(name);
+      expect(label).toBeVisible();
+      expect(label.parentElement).toHaveTextContent(thumb.getAttribute("aria-valuetext")!);
+    }
+    await expectNoA11yViolations(screen.getByRole("dialog", { name: "Pad board" }));
+  });
+
   it("asks before closing with changes; Discard puts the device and the lane back", async () => {
     const original = settings(DEVICE.name, { pads: [{ from: 36, to: 64 }] });
     const updates = recordUpdates({ ...DEVICE, settings: original });

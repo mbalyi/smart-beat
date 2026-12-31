@@ -221,7 +221,7 @@ function DeviceCard({
           Fixed velocity
           <input
             type="number"
-            className={`${input} w-20`}
+            className={`${input} w-28`}
             aria-label={`Fixed velocity of ${label} (empty: as played)`}
             min={1}
             max={127}

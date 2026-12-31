@@ -433,7 +433,7 @@ export function Inspector({
               Transpose
             </Button>
             <Button variant="outline" size="sm" onClick={actions.onFixBars}>
-              Fix bar lengths
+              Fix bar durations
             </Button>
           </div>
           {song.problems > 0 && (

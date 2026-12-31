@@ -33,6 +33,12 @@ const GRID_TYPES: readonly { value: GridType; label: string }[] = [
 
 const percent = (v: number) => `${Math.round(v * 100)} %`;
 
+/** What a dialog changes, for its description (0 selected: the whole clip). */
+const noteScope = (selected: number) => {
+  if (selected === 0) return "every note of the clip";
+  return `${selected} selected ${selected === 1 ? "note" : "notes"}`;
+};
+
 /** Grid value and type pickers, shared by the editor's bottom bar and the quantize dialog. */
 export function GridPicker({
   grid,
@@ -120,7 +126,7 @@ export function QuantizeDialog({
   useEffect(() => {
     onPreview(open && !bypass ? { options, grid } : null);
   }, [open, bypass, options, grid, onPreview]);
-  const scope = selectedCount > 0 ? `${selectedCount} selected notes` : "every note of the clip";
+  const scope = noteScope(selectedCount);
   return (
     <MidiDialog
       open={open}
@@ -148,15 +154,18 @@ export function QuantizeDialog({
       </MidiCard>
       <MidiCard title="Grid and strength">
         <GridPicker grid={grid} onChange={setGrid} />
-        <LabeledSlider
-          label="Strength"
-          valueText={percent(options.strength)}
-          value={options.strength}
-          min={0}
-          max={1}
-          step={0.01}
-          onValueChange={(strength) => set({ strength })}
-        />
+        <div className="flex flex-col gap-1">
+          <span className="text-sm">Strength: {percent(options.strength)}</span>
+          <LabeledSlider
+            label="Strength"
+            valueText={percent(options.strength)}
+            value={options.strength}
+            min={0}
+            max={1}
+            step={0.01}
+            onValueChange={(strength) => set({ strength })}
+          />
+        </div>
         <div className="flex flex-col gap-1">
           <span className="text-sm">
             Only notes this close to the grid: {percent(options.within[0])} to{" "}
@@ -234,7 +243,7 @@ export function HumanizeDialog({
 }) {
   const [timingMs, setTiming] = useState(10);
   const [velocity, setVelocity] = useState(8);
-  const scope = selectedCount > 0 ? `${selectedCount} selected notes` : "every note of the clip";
+  const scope = noteScope(selectedCount);
   return (
     <MidiDialog
       open={open}
@@ -301,7 +310,7 @@ export function TransposeDialog({
   const [inScale, setInScale] = useState(false);
   const [root, setRoot] = useState(0);
   const [scale, setScale] = useState("major");
-  const scope = selectedCount > 0 ? `${selectedCount} selected notes` : "every note of the clip";
+  const scope = noteScope(selectedCount);
   return (
     <MidiDialog
       open={open}
